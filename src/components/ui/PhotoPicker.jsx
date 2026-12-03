@@ -279,7 +279,7 @@ export function PhotoPicker({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
               {/* Option A: Upload from Device */}
               <button
                 type="button"
@@ -287,10 +287,10 @@ export function PhotoPicker({
                   setShowSourceChoice(false);
                   fileInputRef.current?.click();
                 }}
-                className="flex flex-col items-center justify-center p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20 transition group text-center"
+                className="flex flex-col items-center justify-center p-3 sm:p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20 transition group text-center min-h-[90px]"
               >
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-2.5 group-hover:scale-105 transition-transform">
-                  <Upload className="w-6 h-6" />
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-2 group-hover:scale-105 transition-transform">
+                  <Upload className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                   Upload Photo
@@ -304,10 +304,10 @@ export function PhotoPicker({
               <button
                 type="button"
                 onClick={() => startCamera("user")}
-                className="flex flex-col items-center justify-center p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20 transition group text-center"
+                className="flex flex-col items-center justify-center p-3 sm:p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20 transition group text-center min-h-[90px]"
               >
-                <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mb-2.5 group-hover:scale-105 transition-transform">
-                  <Camera className="w-6 h-6" />
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mb-2 group-hover:scale-105 transition-transform">
+                  <Camera className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                   Take Selfie
@@ -327,8 +327,8 @@ export function PhotoPicker({
 
       {/* MODAL 2: Live Camera Viewfinder */}
       {isCameraOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-5 shadow-2xl flex flex-col items-center gap-4 text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-[calc(100vw-32px)] sm:max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-4 sm:p-5 shadow-2xl flex flex-col items-center gap-3.5 text-white">
             <div className="w-full flex items-center justify-between">
               <span className="text-xs font-bold flex items-center gap-1.5">
                 <Camera className="w-4 h-4 text-indigo-400" /> Live Camera Selfie
@@ -342,7 +342,7 @@ export function PhotoPicker({
               </button>
             </div>
 
-            <div className="relative w-full aspect-square rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
+            <div className="relative w-full aspect-square max-h-[60vh] rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
               {cameraLoading && (
                 <div className="flex flex-col items-center gap-2 text-slate-400">
                   <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
@@ -363,17 +363,17 @@ export function PhotoPicker({
 
               {/* Viewfinder Guideline Oval */}
               <div className="absolute inset-0 border-2 border-indigo-400/40 rounded-2xl pointer-events-none flex items-center justify-center">
-                <div className="w-48 h-60 border border-dashed border-white/50 rounded-full" />
+                <div className="w-36 h-48 sm:w-48 sm:h-60 border border-dashed border-white/50 rounded-full" />
               </div>
             </div>
 
             {/* Camera Controls */}
-            <div className="flex items-center justify-between w-full px-4">
+            <div className="flex items-center justify-between w-full px-2 sm:px-4">
               <button
                 type="button"
                 onClick={flipCamera}
                 title="Switch camera"
-                className="p-3 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+                className="p-2.5 sm:p-3 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
               >
                 <FlipHorizontal className="w-5 h-5" />
               </button>
@@ -381,7 +381,7 @@ export function PhotoPicker({
               <button
                 type="button"
                 onClick={captureSelfie}
-                className="py-3 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition transform active:scale-95"
+                className="py-2.5 sm:py-3 px-5 sm:px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition transform active:scale-95 min-h-[44px]"
               >
                 <Camera className="w-4 h-4" />
                 <span>Snap Photo</span>

@@ -32,7 +32,7 @@ export function Modal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -54,7 +54,7 @@ export function Modal({
             aria-labelledby={title ? "modal-title" : undefined}
             aria-describedby={description ? "modal-desc" : undefined}
             className={cn(
-              "relative z-10 w-full rounded-[32px] p-6 sm:p-8 bg-white dark:bg-[#0c1437] border border-white/80 dark:border-white/10 shadow-2xl text-[#111936] dark:text-white max-h-[90vh] overflow-y-auto",
+              "relative z-10 w-full rounded-[24px] sm:rounded-[32px] p-4 sm:p-8 bg-white dark:bg-[#0c1437] border border-white/80 dark:border-white/10 shadow-2xl text-[#111936] dark:text-white max-h-[88vh] overflow-y-auto",
               maxWidth,
               className
             )}
@@ -64,15 +64,15 @@ export function Modal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close dialog"
-                className="absolute top-6 right-6 p-2 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-blue"
+                className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-blue"
               >
                 <X className="w-5 h-5" />
               </button>
             )}
 
             {(title || description) && (
-              <div className="mb-5 pr-8">
-                {title && <h3 id="modal-title" className="text-xl sm:text-2xl font-bold tracking-tight">{title}</h3>}
+              <div className="mb-4 pr-8">
+                {title && <h3 id="modal-title" className="text-lg sm:text-2xl font-bold tracking-tight">{title}</h3>}
                 {description && <p id="modal-desc" className="text-xs sm:text-sm text-text-muted dark:text-slate-400 mt-1">{description}</p>}
               </div>
             )}
@@ -103,12 +103,12 @@ export function ConfirmDialog({
           <h4 className="text-lg font-bold text-slate-900 dark:text-white">{title}</h4>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5">{message}</p>
         </div>
-        <div className="flex items-center justify-end gap-3 pt-3">
+        <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 sm:gap-3 pt-3">
           <button
             type="button"
             disabled={loading}
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors min-h-[40px] text-center"
           >
             {cancelLabel}
           </button>
@@ -117,7 +117,7 @@ export function ConfirmDialog({
             disabled={loading}
             onClick={onConfirm}
             className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold text-white shadow-md transition-colors",
+              "w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white shadow-md transition-colors min-h-[40px] text-center",
               variant === "danger"
                 ? "bg-red-600 hover:bg-red-700 shadow-red-600/30"
                 : "bg-primary-blue hover:brightness-105 shadow-indigo-600/30"

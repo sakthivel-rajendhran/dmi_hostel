@@ -451,7 +451,7 @@ export default function StudentPassesPage() {
       />
 
       {/* Filter Chips - Horizontally scrollable status chips with dynamic count badges */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar w-full max-w-full">
         {STATUS_FILTERS.map((f) => {
           const isActive = selectedStatus === f.id;
           const count = statusCounts[f.id] ?? 0;

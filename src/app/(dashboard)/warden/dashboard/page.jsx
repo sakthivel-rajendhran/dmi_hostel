@@ -90,23 +90,23 @@ export default function WardenDashboardPage() {
       />
 
       {/* Quick Action Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-            Hostel Administration & Clearances
+            Hostel Administration &amp; Clearances
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Live surveillance, pending outpasses, and resident clearance queue
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link href="/warden/student-allocation">
-            <Button size="sm" variant="outline" leftIcon={UserPlus}>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+          <Link href="/warden/student-allocation" className="w-full sm:w-auto">
+            <Button size="sm" variant="outline" leftIcon={UserPlus} className="w-full justify-center min-h-[38px]">
               Registration Requests ({pendingStudents})
             </Button>
           </Link>
-          <Link href="/warden/approvals">
-            <Button size="sm" leftIcon={CheckSquare}>
+          <Link href="/warden/approvals" className="w-full sm:w-auto">
+            <Button size="sm" leftIcon={CheckSquare} className="w-full justify-center min-h-[38px]">
               Review Passes ({pendingCount})
             </Button>
           </Link>
@@ -114,7 +114,7 @@ export default function WardenDashboardPage() {
       </div>
 
       {/* 4 Simple Dashboard Statistic Cards (No Icons, Text-Focused) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <Link href="/warden/students" className="block h-full">
           <div className="p-3.5 sm:p-4 h-full rounded-2xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-900/60 hover:bg-blue-100/70 transition flex flex-col justify-center">
             <span className="block text-xs font-semibold text-blue-700 dark:text-blue-300">Total Student</span>

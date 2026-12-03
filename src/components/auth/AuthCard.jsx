@@ -25,10 +25,10 @@ export function AuthCard({
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
       style={{
-        padding: "clamp(18px, 2.5vh, 28px) clamp(20px, 2.4vw, 36px)",
+        padding: "clamp(16px, 2.2vh, 26px) clamp(16px, 4vw, 32px)",
       }}
       className={cn(
-        "relative w-full max-w-[490px] mx-auto rounded-[32px]",
+        "relative w-full max-w-[490px] mx-auto rounded-[28px] sm:rounded-[32px]",
         "h-auto",
         "bg-white/90 dark:bg-[#090F2C]/92 backdrop-blur-2xl",
         "border border-white/75 dark:border-white/12",
