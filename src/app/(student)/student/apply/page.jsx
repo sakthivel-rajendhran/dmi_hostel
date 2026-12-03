@@ -573,7 +573,7 @@ export default function StudentApplyPage() {
   }
 
   return (
-    <div className="space-y-4 pb-[calc(var(--tabbar-h)+var(--actionbar-h)+1.5rem)] lg:pb-8">
+    <div className="space-y-4 pb-[calc(var(--tabbar-h)+5rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -1150,7 +1150,7 @@ export default function StudentApplyPage() {
         </div>
 
         {/* Mobile Sticky Safe-Area Aware Bottom Action Bar (<1024px) */}
-        <div className="lg:hidden fixed bottom-[var(--tabbar-h)] left-0 right-0 z-20 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md px-4 py-3 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 shadow-lg">
+        <div className="lg:hidden fixed bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom,0px))] left-0 right-0 z-20 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md px-4 py-3 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 shadow-lg">
           <div className="min-w-0 flex-1">
             <span className="font-bold text-xs text-slate-800 dark:text-slate-200 block truncate">
               {urlEditPassId ? `Edit ${passType}` : passType}

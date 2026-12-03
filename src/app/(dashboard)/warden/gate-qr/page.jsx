@@ -203,14 +203,14 @@ export default function WardenGateQrPage() {
               </h1>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
               <Link
                 href={`/gate?gate=${selectedGateId}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex"
+                className="inline-flex w-full sm:w-auto"
               >
-                <Button variant="outline" size="md" leftIcon={ExternalLink}>
+                <Button variant="outline" size="md" leftIcon={ExternalLink} className="w-full sm:w-auto justify-center">
                   Live Gate Display
                 </Button>
               </Link>
@@ -220,6 +220,7 @@ export default function WardenGateQrPage() {
                 size="md"
                 leftIcon={Printer}
                 onClick={handlePrint}
+                className="w-full sm:w-auto justify-center"
               >
                 Print A4 Landscape Poster
               </Button>
@@ -312,17 +313,17 @@ export default function WardenGateQrPage() {
             </h1>
 
             {/* 3. One Large, Scannable Main Gate QR Code */}
-            <div className="bg-white p-2 inline-block">
+            <div className="bg-white p-2 inline-block max-w-full overflow-hidden">
               {gateQrData?.payload ? (
                 <QRCodeSVG
                   value={gateQrData.payload}
                   size={360}
                   level="H"
                   marginSize={2}
-                  className="mx-auto"
+                  className="mx-auto max-w-full h-auto w-auto aspect-square max-h-[360px]"
                 />
               ) : (
-                <div className="w-[360px] h-[360px] flex items-center justify-center text-slate-400 text-sm font-semibold">
+                <div className="w-[280px] sm:w-[360px] h-[280px] sm:h-[360px] flex items-center justify-center text-slate-400 text-sm font-semibold">
                   Loading Main Gate QR Code...
                 </div>
               )}

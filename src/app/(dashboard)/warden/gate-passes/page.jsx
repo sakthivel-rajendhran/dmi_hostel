@@ -263,8 +263,8 @@ export default function WardenGatePassesPage() {
           </div>
         </div>
 
-        {/* Row 2: Movement Filter Buttons */}
-        <div className="flex flex-wrap gap-1.5 items-center">
+        {/* Row 2: Movement Filter Buttons (Horizontally scrollable on mobile) */}
+        <div className="flex gap-1.5 items-center overflow-x-auto pb-1 max-w-full no-scrollbar">
           {[
             { id: "all", label: "All Movements", count: counts.all },
             { id: "approved", label: "Approved (Not Exited)", count: counts.approved },

@@ -238,7 +238,7 @@ export default function WardenApprovalsPage() {
           </select>
 
           {/* Category Tabs */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1 max-w-full">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 max-w-full no-scrollbar">
             {[
               { id: "all", label: "All Pending", count: counts.all },
               { id: "local", label: "Local Passes", count: counts.local },
@@ -463,46 +463,48 @@ export default function WardenApprovalsPage() {
                 <ApprovalHistory pass={pass} viewerRole="warden" />
 
                 {/* 4. Action Strip */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <div className="text-xs text-slate-500 dark:text-slate-400">
                     <span>Approval Authority: </span>
                     <strong className="text-slate-700 dark:text-slate-300">Warden Final Decision</strong>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap sm:flex-nowrap">
                     <Button
-                      size="xs"
+                      size="sm"
                       variant="ghost"
                       onClick={() => setViewingPass(pass)}
                       leftIcon={Eye}
                       title="Inspect full application and history"
+                      className="min-h-[38px] text-xs"
                     >
-                      View Details
+                      Details
                     </Button>
 
                     {isRejectedLocalFilter || (pass.status || "").toLowerCase() === "rejected" ? (
                       <Button
-                        size="xs"
+                        size="sm"
                         variant="danger"
                         onClick={() => setPassToDelete(pass)}
                         leftIcon={Trash2}
+                        className="flex-1 sm:flex-none justify-center min-h-[38px] text-xs"
                       >
                         Delete Pass
                       </Button>
                     ) : (
-                      <>
+                      <div className="flex items-center gap-2 flex-1 sm:flex-none">
                         <Button
-                          size="xs"
+                          size="sm"
                           variant="danger"
-                          className="whitespace-nowrap"
                           onClick={() => handleOpenReject(pass)}
                           leftIcon={X}
+                          className="flex-1 sm:flex-none justify-center min-h-[38px] text-xs whitespace-nowrap"
                         >
                           Not Recommended
                         </Button>
                         <Button
-                          size="xs"
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm whitespace-nowrap"
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex-1 sm:flex-none justify-center min-h-[38px] text-xs whitespace-nowrap"
                           disabled={isBlockedByWorkflow}
                           title={
                             isBlockedByWorkflow
@@ -514,7 +516,7 @@ export default function WardenApprovalsPage() {
                         >
                           Recommend
                         </Button>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>

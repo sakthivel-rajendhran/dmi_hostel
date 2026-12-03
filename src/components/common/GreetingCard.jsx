@@ -377,7 +377,7 @@ export function GreetingCard({
           <div className="mt-2 sm:mt-2.5 flex items-center flex-wrap gap-2 sm:gap-3">
             <h2
               data-testid="greeting-name"
-              className="font-student-name text-base sm:text-lg md:text-xl lg:text-[22px] font-black uppercase text-white tracking-[0.24em] sm:tracking-[0.32em] md:tracking-[0.38em] leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)] truncate max-w-full"
+              className="font-student-name text-sm sm:text-lg md:text-xl lg:text-[22px] font-black uppercase text-white tracking-[0.14em] sm:tracking-[0.28em] md:tracking-[0.38em] leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)] truncate max-w-full"
               style={{
                 textShadow: "0 2px 10px rgba(0, 0, 30, 0.8), 0 1px 2px rgba(0, 0, 0, 0.9)",
               }}

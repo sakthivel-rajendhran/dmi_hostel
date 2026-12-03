@@ -254,23 +254,108 @@ export function StudentShell({ children }) {
 
       {/* 2. MOBILE DRAWER (<1024px overlay) */}
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm animate-fade-in"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
             onClick={() => setIsMobileOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative w-72 max-w-[80vw] h-full z-10 animate-scale-in">
-            {sidebarContent}
+          <div className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto animate-scale-in border-r border-slate-200 dark:border-slate-800">
+            <div>
+              {/* Drawer Brand Header with Close Button */}
+              <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative w-9 h-9 rounded-full overflow-hidden border border-amber-400 shadow-sm flex-none">
+                    <Image
+                      src="/images/dmi-foundations-logo.png"
+                      alt="DMI Foundations Logo"
+                      fill
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-bold text-sm text-slate-900 dark:text-white leading-tight truncate">
+                      DMI College
+                    </h2>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-medium truncate">
+                      Student Portal
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsMobileOpen(false)}
+                  className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  aria-label="Close navigation"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Mobile Navigation List */}
+              <nav className="p-3 space-y-1.5" aria-label="Student Mobile Navigation">
+                {STUDENT_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive =
+                    item.href === "/student/passes"
+                      ? pathname.startsWith("/student/passes")
+                      : pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setIsMobileOpen(false)}
+                      className={cn(
+                        "flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all group min-h-[44px]",
+                        isActive
+                          ? "bg-primary text-white shadow-md shadow-primary/25 font-semibold"
+                          : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      )}
+                    >
+                      <Icon className={cn("w-5 h-5 flex-none", isActive ? "text-white" : "text-slate-500 group-hover:text-primary dark:text-slate-400")} />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Mobile Drawer Footer with Student Mini Card & Sign Out */}
+            <div className="p-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center gap-3">
+                <Avatar name={user?.name || "Student"} size="sm" status="online" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {user?.name || "Student"}
+                  </p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                    {user?.studentId || user?.id || "—"}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition min-h-[40px]"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* 3. MAIN COLUMN */}
       <div className="flex-1 flex flex-col min-w-0 w-full relative">
-        {/* MOBILE APP BAR (<768px: sticky 56px app bar) */}
-        <header className="md:hidden sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
+        {/* MOBILE APP BAR (<768px: sticky 56px app bar with Hamburger) */}
+        <header className="md:hidden sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
+            <button
+              onClick={() => setIsMobileOpen(true)}
+              className="p-2 -ml-1 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
+              aria-label="Open mobile navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             <div className="relative w-7 h-7 rounded-full overflow-hidden border border-amber-400/60 shrink-0">
               <Image
                 src="/images/dmi-foundations-logo.png"
@@ -279,7 +364,7 @@ export function StudentShell({ children }) {
                 className="object-cover"
               />
             </div>
-            <h1 className="text-sm font-bold leading-none truncate whitespace-nowrap" title="DMI Hostel">
+            <h1 className="text-xs sm:text-sm font-bold leading-none truncate whitespace-nowrap" title="DMI Hostel">
               DMI Hostel
             </h1>
           </div>
@@ -310,15 +395,15 @@ export function StudentShell({ children }) {
         </header>
 
         {/* 4. MAIN PAGE CONTENT: Single Document Window Scroll */}
-        <main className="flex-1 min-w-0 w-full px-4 sm:px-6 py-6 pb-[calc(var(--tabbar-h)+2rem)] md:pb-8">
+        <main className="flex-1 min-w-0 w-full px-3.5 sm:px-6 py-4 sm:py-6 pb-[calc(var(--tabbar-h)+2rem+env(safe-area-inset-bottom,0px))] md:pb-8">
           <div className="w-full max-w-6xl mx-auto">
             <PageTransition>{children}</PageTransition>
           </div>
         </main>
 
-        {/* 5. MOBILE BOTTOM TAB BAR (<768px only, fixed 64px) */}
+        {/* 5. MOBILE BOTTOM TAB BAR (<768px only, fixed 64px + safe-area) */}
         <nav
-          className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 flex items-center justify-around z-30 shadow-lg"
+          className="md:hidden fixed bottom-0 left-0 right-0 h-16 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1 sm:px-2 flex items-center justify-around z-30 shadow-lg"
           aria-label="Mobile Navigation Bar"
         >
           {BOTTOM_TABS.map((tab) => {

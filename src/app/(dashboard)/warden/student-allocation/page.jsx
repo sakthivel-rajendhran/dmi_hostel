@@ -307,7 +307,7 @@ export default function StudentAllocationPage() {
       <PageHeader
         title="Student Registration Requests"
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
             {selectionMode && selected.size > 0 && (
               <>
                 <Button
@@ -315,42 +315,44 @@ export default function StudentAllocationPage() {
                   variant="primary"
                   onClick={() => { setBulkAction("accept"); }}
                   iconLeft={Check}
+                  className="flex-1 sm:flex-none justify-center min-h-[38px]"
                 >
-                  Approve Selected ({selected.size})
+                  Approve ({selected.size})
                 </Button>
                 <Button
                   size="sm"
                   variant="danger"
                   onClick={() => { setBulkAction("reject"); }}
                   iconLeft={X}
+                  className="flex-1 sm:flex-none justify-center min-h-[38px]"
                 >
-                  Reject Selected ({selected.size})
+                  Reject ({selected.size})
                 </Button>
               </>
             )}
             {!selectionMode ? (
-              <Button size="sm" variant="secondary" iconLeft={CheckSquare} onClick={handleSelectAll}>
+              <Button size="sm" variant="secondary" iconLeft={CheckSquare} onClick={handleSelectAll} className="flex-1 sm:flex-none justify-center min-h-[38px]">
                 Select Pending
               </Button>
             ) : (
               <>
-                <Button size="sm" variant="secondary" iconLeft={Square} onClick={handleDeselectAll}>
+                <Button size="sm" variant="secondary" iconLeft={Square} onClick={handleDeselectAll} className="flex-1 sm:flex-none justify-center min-h-[38px]">
                   Deselect All
                 </Button>
-                <Button size="sm" variant="ghost" onClick={handleExitSelection}>
-                  Exit Selection
+                <Button size="sm" variant="ghost" onClick={handleExitSelection} className="flex-1 sm:flex-none justify-center min-h-[38px]">
+                  Exit
                 </Button>
               </>
             )}
-            <Button size="sm" variant="outline" iconLeft={Download} onClick={handleDownload}>
-              Download Excel
+            <Button size="sm" variant="outline" iconLeft={Download} onClick={handleDownload} className="flex-1 sm:flex-none justify-center min-h-[38px]">
+              Export Excel
             </Button>
           </div>
         }
       />
 
       {/* ── Stats Row ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
         <StatCard label="Total Students"        value={meta.total}    color="bg-indigo-600"  icon={Users} />
         <StatCard label="Pending Approval"      value={meta.pending}  color="bg-amber-500"   icon={Clock} />
         <StatCard label="Approved & Active"     value={meta.accepted} color="bg-emerald-600" icon={ShieldCheck} />
@@ -373,7 +375,7 @@ export default function StudentAllocationPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap gap-3 items-center">
+        <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
           {/* Search */}
           <div className="w-full sm:w-72">
             <Input
@@ -381,49 +383,52 @@ export default function StudentAllocationPage() {
               leftIcon={Search}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              className="text-xs h-9"
             />
           </div>
 
-          {/* Department */}
-          <div className="relative">
-            <select
-              value={dept}
-              onChange={(e) => setDept(e.target.value)}
-              className="appearance-none pl-3 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {DEPTS.map((d) => (
-                <option key={d} value={d}>{d === "all" ? "All Depts" : d}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-          </div>
+          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto sm:flex sm:items-center">
+            {/* Department */}
+            <div className="relative">
+              <select
+                value={dept}
+                onChange={(e) => setDept(e.target.value)}
+                className="w-full appearance-none pl-2.5 pr-7 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 h-9"
+              >
+                {DEPTS.map((d) => (
+                  <option key={d} value={d}>{d === "all" ? "All Depts" : d}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            </div>
 
-          {/* Year */}
-          <div className="relative">
-            <select
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
-              className="appearance-none pl-3 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {YEARS.map((y) => (
-                <option key={y} value={y}>{y === "all" ? "All Years" : `Year ${y}`}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-          </div>
+            {/* Year */}
+            <div className="relative">
+              <select
+                value={year}
+                onChange={(e) => setYear(e.target.value)}
+                className="w-full appearance-none pl-2.5 pr-7 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 h-9"
+              >
+                {YEARS.map((y) => (
+                  <option key={y} value={y}>{y === "all" ? "All Years" : `Year ${y}`}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            </div>
 
-          {/* Status */}
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="appearance-none pl-3 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {STATUS_OPTS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            {/* Status */}
+            <div className="relative">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full appearance-none pl-2.5 pr-7 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 h-9"
+              >
+                {STATUS_OPTS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-2 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            </div>
           </div>
         </div>
       </div>
@@ -445,171 +450,295 @@ export default function StudentAllocationPage() {
             No registration requests found matching the current filters.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase text-[11px] font-bold border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  {selectionMode && (
-                    <th className="p-4 w-10">
-                      <input
-                        type="checkbox"
-                        className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
-                        checked={allPendingSelected}
-                        onChange={toggleAllVisible}
-                      />
-                    </th>
-                  )}
-                  <th className="p-4">Student Name</th>
-                  <th className="p-4">Student ID / U.ID</th>
-                  <th className="p-4">Register Number</th>
-                  <th className="p-4">Department & Year</th>
-                  <th className="p-4 hidden sm:table-cell">Mobile Number</th>
-                  <th className="p-4 hidden md:table-cell">Email</th>
-                  <th className="p-4 hidden lg:table-cell">Registration Date</th>
-                  <th className="p-4">Approval Status</th>
-                  <th className="p-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {rows.map((row) => {
-                  const id = row.id || row.student_id;
-                  const isPending = isPendingRow(row);
-                  const isChecked = selected.has(id);
-                  return (
-                    <tr
-                      key={id}
-                      className={cn(
-                        "hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors",
-                        isChecked && "bg-indigo-50/60 dark:bg-indigo-950/20"
-                      )}
-                    >
-                      {/* Checkbox column – only in selection mode, only for pending */}
-                      {selectionMode && (
-                        <td className="p-4">
-                          {isPending ? (
-                            <input
-                              type="checkbox"
-                              className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
-                              checked={isChecked}
-                              onChange={() => toggleRow(id)}
-                            />
-                          ) : (
-                            <span className="w-4 h-4 block" />
+          <>
+            {/* Desktop Table View (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase text-[11px] font-bold border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    {selectionMode && (
+                      <th className="p-4 w-10">
+                        <input
+                          type="checkbox"
+                          className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                          checked={allPendingSelected}
+                          onChange={toggleAllVisible}
+                        />
+                      </th>
+                    )}
+                    <th className="p-4">Student Name</th>
+                    <th className="p-4">Student ID / U.ID</th>
+                    <th className="p-4">Register Number</th>
+                    <th className="p-4">Department &amp; Year</th>
+                    <th className="p-4 hidden sm:table-cell">Mobile Number</th>
+                    <th className="p-4 hidden md:table-cell">Email</th>
+                    <th className="p-4 hidden lg:table-cell">Registration Date</th>
+                    <th className="p-4">Approval Status</th>
+                    <th className="p-4 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {rows.map((row) => {
+                    const id = row.id || row.student_id;
+                    const isPending = isPendingRow(row);
+                    const isChecked = selected.has(id);
+                    return (
+                      <tr
+                        key={id}
+                        className={cn(
+                          "hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors",
+                          isChecked && "bg-indigo-50/60 dark:bg-indigo-950/20"
+                        )}
+                      >
+                        {/* Checkbox column – only in selection mode, only for pending */}
+                        {selectionMode && (
+                          <td className="p-4">
+                            {isPending ? (
+                              <input
+                                type="checkbox"
+                                className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                                checked={isChecked}
+                                onChange={() => toggleRow(id)}
+                              />
+                            ) : (
+                              <span className="w-4 h-4 block" />
+                            )}
+                          </td>
+                        )}
+
+                        <td className="p-4 whitespace-nowrap">
+                          <div className="flex items-center gap-2.5">
+                            <Avatar name={row.name} src={row.photo_url} size="sm" />
+                            <div className="flex flex-col">
+                              <span className="font-bold text-slate-900 dark:text-white">
+                                {row.name}
+                              </span>
+                              <span className="text-[10px] text-slate-400 sm:hidden">
+                                {row.phone || row.email}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="p-4 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                          {row.student_id || id}
+                        </td>
+
+                        <td className="p-4 font-mono font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                          {row.reg_no || "—"}
+                        </td>
+
+                        <td className="p-4 text-slate-700 dark:text-slate-300 whitespace-nowrap font-medium">
+                          {row.department} · Year {row.year}
+                        </td>
+
+                        <td className="p-4 text-slate-600 dark:text-slate-400 font-mono hidden sm:table-cell whitespace-nowrap">
+                          {row.phone || "—"}
+                        </td>
+
+                        <td className="p-4 text-slate-600 dark:text-slate-400 hidden md:table-cell max-w-[180px] truncate" title={row.email}>
+                          {row.email || "—"}
+                        </td>
+
+                        <td className="p-4 text-slate-500 hidden lg:table-cell whitespace-nowrap">
+                          {fmt(row.registered_at)}
+                        </td>
+
+                        <td className="p-4 whitespace-nowrap">
+                          <span className={cn("px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block shadow-2xs", statusChip(row.allocation_status, row.account_status))}>
+                            {statusLabel(row.allocation_status, row.account_status)}
+                          </span>
+                          {((row.account_status || "").toUpperCase() === "REJECTED" || row.allocation_status === "rejected") && row.rejection_reason && (
+                            <p className="text-[10px] text-red-500 dark:text-red-400 mt-0.5 max-w-[150px] truncate" title={row.rejection_reason}>
+                              {row.rejection_reason}
+                            </p>
                           )}
                         </td>
-                      )}
 
-                      <td className="p-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={row.name} src={row.photo_url} size="sm" />
-                          <div className="flex flex-col">
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {row.name}
-                            </span>
-                            <span className="text-[10px] text-slate-400 sm:hidden">
-                              {row.phone || row.email}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1.5">
+                            {/* 1. View Details Action */}
+                            <button
+                              type="button"
+                              onClick={() => setViewDetailsTarget(row)}
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
+                              title="View Details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
 
-                      <td className="p-4 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                        {row.student_id || id}
-                      </td>
-
-                      <td className="p-4 font-mono font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                        {row.reg_no || "—"}
-                      </td>
-
-                      <td className="p-4 text-slate-700 dark:text-slate-300 whitespace-nowrap font-medium">
-                        {row.department} · Year {row.year}
-                      </td>
-
-                      <td className="p-4 text-slate-600 dark:text-slate-400 font-mono hidden sm:table-cell whitespace-nowrap">
-                        {row.phone || "—"}
-                      </td>
-
-                      <td className="p-4 text-slate-600 dark:text-slate-400 hidden md:table-cell max-w-[180px] truncate" title={row.email}>
-                        {row.email || "—"}
-                      </td>
-
-                      <td className="p-4 text-slate-500 hidden lg:table-cell whitespace-nowrap">
-                        {fmt(row.registered_at)}
-                      </td>
-
-                      <td className="p-4 whitespace-nowrap">
-                        <span className={cn("px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block shadow-2xs", statusChip(row.allocation_status, row.account_status))}>
-                          {statusLabel(row.allocation_status, row.account_status)}
-                        </span>
-                        {((row.account_status || "").toUpperCase() === "REJECTED" || row.allocation_status === "rejected") && row.rejection_reason && (
-                          <p className="text-[10px] text-red-500 dark:text-red-400 mt-0.5 max-w-[150px] truncate" title={row.rejection_reason}>
-                            {row.rejection_reason}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="p-4 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
-                          {/* 1. View Details Action */}
-                          <button
-                            type="button"
-                            onClick={() => setViewDetailsTarget(row)}
-                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
-                            title="View Details"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* 2 & 3. Approve / Reject Actions */}
-                          {isPending ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setAcceptTarget({ id, name: row.name })}
-                                disabled={acceptMut.isPending}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition disabled:opacity-50 flex items-center gap-1"
-                              >
-                                <Check className="w-3 h-3" />
-                                <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => { setRejectTarget({ id, name: row.name }); setRejectReason(""); }}
-                                disabled={rejectMut.isPending}
-                                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shadow-xs transition disabled:opacity-50 flex items-center gap-1"
-                              >
-                                <X className="w-3 h-3" />
-                                <span>Reject</span>
-                              </button>
-                            </>
-                          ) : isRejectedRow(row) ? (
-                            <div className="flex items-center gap-1.5">
+                            {/* 2 & 3. Approve / Reject Actions */}
+                            {isPending ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setAcceptTarget({ id, name: row.name })}
+                                  disabled={acceptMut.isPending}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition disabled:opacity-50 flex items-center gap-1"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>Approve</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setRejectTarget({ id, name: row.name }); setRejectReason(""); }}
+                                  disabled={rejectMut.isPending}
+                                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shadow-xs transition disabled:opacity-50 flex items-center gap-1"
+                                >
+                                  <X className="w-3 h-3" />
+                                  <span>Reject</span>
+                                </button>
+                              </>
+                            ) : isRejectedRow(row) ? (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-slate-400 italic px-1">
+                                  {fmt(row.decided_at)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget({ id, name: row.name })}
+                                  className="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 text-[11px] font-bold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                                  title="Delete rejected student record"
+                                >
+                                  <Trash2 className="w-3 h-3 text-red-600" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            ) : (
                               <span className="text-[10px] text-slate-400 italic px-1">
                                 {fmt(row.decided_at)}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget({ id, name: row.name })}
-                                className="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 text-[11px] font-bold shadow-xs transition flex items-center gap-1 cursor-pointer"
-                                title="Delete rejected student record"
-                              >
-                                <Trash2 className="w-3 h-3 text-red-600" />
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 italic px-1">
-                              {fmt(row.decided_at)}
-                            </span>
-                          )}
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards View (< 768px for Google Pixel 10) */}
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {rows.map((row) => {
+                const id = row.id || row.student_id;
+                const isPending = isPendingRow(row);
+                const isChecked = selected.has(id);
+                return (
+                  <div
+                    key={`card-${id}`}
+                    className={cn(
+                      "p-3.5 space-y-3 transition-colors",
+                      isChecked && "bg-indigo-50/70 dark:bg-indigo-950/30"
+                    )}
+                  >
+                    {/* Top Row: Avatar + Name + ID + Status Chip */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {selectionMode && isPending && (
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0"
+                            checked={isChecked}
+                            onChange={() => toggleRow(id)}
+                          />
+                        )}
+                        <Avatar name={row.name} src={row.photo_url} size="sm" />
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                            {row.name}
+                          </h4>
+                          <p className="font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                            {row.student_id || id}
+                          </p>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0", statusChip(row.allocation_status, row.account_status))}>
+                        {statusLabel(row.allocation_status, row.account_status)}
+                      </span>
+                    </div>
+
+                    {/* Meta grid */}
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800/60">
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Reg No</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{row.reg_no || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Dept &amp; Year</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{row.department} · Year {row.year}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Phone</span>
+                        <span className="font-mono text-slate-600 dark:text-slate-300">{row.phone || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">Registered</span>
+                        <span className="text-slate-600 dark:text-slate-300">{fmt(row.registered_at)}</span>
+                      </div>
+                    </div>
+
+                    {/* If rejected, show reason */}
+                    {((row.account_status || "").toUpperCase() === "REJECTED" || row.allocation_status === "rejected") && row.rejection_reason && (
+                      <p className="text-[11px] text-red-500 dark:text-red-400 italic">
+                        Reason: {row.rejection_reason}
+                      </p>
+                    )}
+
+                    {/* Actions Bar - Touch friendly and non-overlapping */}
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setViewDetailsTarget(row)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[38px] transition"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Details</span>
+                      </button>
+
+                      {isPending ? (
+                        <div className="flex items-center gap-2 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => setAcceptTarget({ id, name: row.name })}
+                            disabled={acceptMut.isPending}
+                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 min-h-[38px] disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setRejectTarget({ id, name: row.name }); setRejectReason(""); }}
+                            disabled={rejectMut.isPending}
+                            className="flex-1 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 min-h-[38px] disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      ) : isRejectedRow(row) ? (
+                        <div className="flex items-center gap-2 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget({ id, name: row.name })}
+                            className="py-2 px-3 rounded-xl bg-red-100 hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 text-xs font-bold shadow-xs transition flex items-center gap-1.5 min-h-[38px]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-red-600" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 italic ml-auto">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
 

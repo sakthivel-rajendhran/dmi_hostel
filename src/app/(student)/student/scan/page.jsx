@@ -622,9 +622,9 @@ export default function StudentGateScanPage() {
                 <button
                   type="button"
                   disabled
-                  className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 cursor-not-allowed opacity-60 select-none"
+                  className="w-full min-h-[44px] py-2 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 cursor-not-allowed opacity-60 select-none text-center"
                 >
-                  <LogIn className="w-4 h-4" />
+                  <LogIn className="w-4 h-4 shrink-0" />
                   <span>IN — Returning to Campus (Disabled: You have not exited yet)</span>
                 </button>
               </>
@@ -649,9 +649,9 @@ export default function StudentGateScanPage() {
                 <button
                   type="button"
                   disabled
-                  className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 cursor-not-allowed opacity-60 select-none"
+                  className="w-full min-h-[44px] py-2 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 font-semibold text-xs flex items-center justify-center gap-2 cursor-not-allowed opacity-60 select-none text-center"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-4 h-4 shrink-0" />
                   <span>OUT — Leaving Campus (Disabled: Already exited)</span>
                 </button>
               </>
@@ -1085,7 +1085,7 @@ export default function StudentGateScanPage() {
             </Card>
           ) : (
             /* LIVE SCANNER FRAME */
-            <div className="relative rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-800 aspect-square max-w-md mx-auto">
+            <div className="relative rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-800 aspect-square w-full max-w-[340px] sm:max-w-md mx-auto">
               {/* HTML5 QR Container */}
               <div id={CAMERA_CONTAINER_ID} className="w-full h-full object-cover" />
 

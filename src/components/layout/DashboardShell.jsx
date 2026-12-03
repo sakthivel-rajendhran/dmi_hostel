@@ -244,21 +244,99 @@ export function DashboardShell({ children }) {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-text-dark dark:text-slate-100">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-text-dark dark:text-slate-100 overflow-x-hidden">
       {/* Desktop Sidebar */}
       <div className="hidden lg:block shrink-0 sticky top-0 h-screen print:hidden">
         {sidebarContent}
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Slide-Out Drawer (< 1024px) */}
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden" role="dialog" aria-modal="true">
+          {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm animate-fade-in"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
             onClick={() => setIsMobileOpen(false)}
+            aria-hidden="true"
           />
-          <div className="relative w-72 h-full z-10 animate-scale-in">
-            {sidebarContent}
+          {/* Drawer Body - Always full mobile width (280px-300px, max 85vw) */}
+          <div className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto animate-scale-in border-r border-slate-200 dark:border-slate-800">
+            <div>
+              {/* Drawer Brand Header with Close Button */}
+              <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative w-9 h-9 rounded-full overflow-hidden border border-amber-400 shadow-sm flex-none">
+                    <Image
+                      src="/images/dmi-foundations-logo.png"
+                      alt="DMI Foundations Logo"
+                      fill
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-bold text-sm text-text-dark dark:text-white leading-tight truncate">
+                      DMI College
+                    </h2>
+                    <span className="text-[11px] text-text-muted dark:text-slate-400 block font-medium truncate">
+                      Hostel Portal
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsMobileOpen(false)}
+                  className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  aria-label="Close navigation"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Mobile Drawer Navigation List */}
+              <nav className="p-3 space-y-1.5" aria-label="Mobile Navigation">
+                {navItems.map((item) => {
+                  const Icon = ICON_MAP[item.icon] || LayoutDashboard;
+                  const isActive = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setIsMobileOpen(false)}
+                      className={cn(
+                        "flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all group min-h-[44px]",
+                        isActive
+                          ? getActiveNavClass()
+                          : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      )}
+                    >
+                      <Icon className={cn("w-5 h-5 flex-none", isActive ? "text-white" : "text-slate-500 group-hover:text-primary dark:text-slate-400")} />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Mobile Drawer Footer User Card */}
+            <div className="p-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center gap-3">
+                <Avatar name={user?.name || "Administrator"} size="sm" status="online" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-text-dark dark:text-white truncate">
+                    {user?.name || "Admin"}
+                  </p>
+                  <p className="text-[10px] text-text-muted dark:text-slate-400 capitalize truncate">
+                    {currentRoleConfig.label}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition min-h-[40px]"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -266,19 +344,33 @@ export function DashboardShell({ children }) {
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0 print:m-0 print:p-0">
         {/* Top Navbar */}
-        <header className="h-16 sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4 print:hidden">
-          <div className="flex items-center gap-3">
+        <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 print:hidden">
+          {/* Left: Mobile Hamburger & Title */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setIsMobileOpen(true)}
-              className="p-2 -ml-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden"
-              aria-label="Open mobile navigation"
+              className="p-2 -ml-1 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
+              aria-label="Open mobile navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
+            <div className="flex items-center gap-2 min-w-0 lg:hidden">
+              <div className="relative w-7 h-7 rounded-full overflow-hidden border border-amber-400 shrink-0">
+                <Image
+                  src="/images/dmi-foundations-logo.png"
+                  alt="DMI Logo"
+                  fill
+                  className="object-cover"
+                />
+              </div>
+              <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate whitespace-nowrap">
+                DMI Hostel
+              </span>
+            </div>
           </div>
 
           {/* Right actions */}
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
             <PwaInstallPrompt variant="pill" />
             <NotificationBell />
 
@@ -307,7 +399,7 @@ export function DashboardShell({ children }) {
         </header>
 
         {/* Content body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
           <PageTransition>{children}</PageTransition>
         </main>
       </div>

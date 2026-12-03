@@ -554,17 +554,16 @@ export default function StudentProfilePage() {
       {/* 1. STUDENT PROFILE CARD (TWO SEPARATE AREAS: PHOTO & INFO)*/}
       {/* ========================================================= */}
       <div className="relative bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden p-4 sm:p-6 md:p-8 space-y-4">
-        {/* Horizontal Layout: Left Side (Large Photo Area) + Right Side (Separate Student Details Container) */}
-        <div className="flex flex-row items-center sm:items-stretch gap-3 sm:gap-6 md:gap-8">
+        {/* Responsive Layout: Vertical on Mobile (<640px), Horizontal on Tablet/Desktop (≥640px) */}
+        <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-4 sm:gap-6 md:gap-8">
           
           {/* ===================================================== */}
-          {/* 1. LEFT SECTION: Large Circular Profile Photo         */}
-          {/* Green-marked area reference (230-260px on desktop)   */}
+          {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
-          <div className="flex flex-col items-center justify-center shrink-0 w-28 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
+          <div className="flex flex-col items-center justify-center shrink-0 w-32 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
             <div
               className={cn(
-                "relative w-28 h-28 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group",
+                "relative w-32 h-32 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group",
                 isEditingProfile && "cursor-pointer"
               )}
               onClick={() => {

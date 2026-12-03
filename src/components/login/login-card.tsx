@@ -89,9 +89,9 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ duration: 0.45, ease: "easeOut" }}
       style={{
-        padding: "clamp(18px, 2.5vh, 30px) clamp(20px, 2.4vw, 36px)",
+        padding: "clamp(16px, 2.2vh, 28px) clamp(16px, 4vw, 32px)",
       }}
-      className="relative w-full max-w-[490px] mx-auto rounded-[32px] h-auto bg-white/90 dark:bg-[#090F2C]/92 backdrop-blur-2xl border border-white/75 dark:border-white/12 shadow-[0_25px_60px_rgba(5,10,50,0.28)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.7)] select-none transition-all duration-300 flex flex-col"
+      className="relative w-full max-w-[490px] mx-auto rounded-[28px] sm:rounded-[32px] h-auto bg-white/90 dark:bg-[#090F2C]/92 backdrop-blur-2xl border border-white/75 dark:border-white/12 shadow-[0_25px_60px_rgba(5,10,50,0.28)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.7)] select-none transition-all duration-300 flex flex-col"
     >
       {/* Top Circular Crest Badge with Flanking Lines */}
       <div className="flex items-center justify-center gap-3 -mt-1 mb-[clamp(4px,0.9vh,12px)]">

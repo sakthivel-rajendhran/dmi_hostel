@@ -450,7 +450,7 @@ export default function StudentPassesPage() {
       {/* Filters & Type Controls Toolbar (Stacked on mobile/tablet, aligned single row on desktop >=1024px) */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
         {/* Filter Chips - Horizontally scrollable on mobile; wrapped cleanly on desktop */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0 lg:flex-wrap lg:overflow-visible lg:pb-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar w-full max-w-full lg:w-auto lg:flex-wrap lg:overflow-visible lg:pb-0">
           {STATUS_FILTERS.map((f) => {
             const isActive = selectedStatus === f.id;
             const count = statusCounts[f.id] ?? 0;
