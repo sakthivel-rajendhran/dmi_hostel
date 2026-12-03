@@ -22,7 +22,8 @@ import { useAuth } from "@/hooks/use-auth.js";
 import { getHomeRoute } from "@/config/roles.js";
 import { z } from "zod";
 
-type LoginFormData = z.infer<typeof loginSchema>;
+type LoginFormInput = z.input<typeof loginSchema>;
+type LoginFormData = z.output<typeof loginSchema>;
 
 interface LoginCardProps {
   onOpenRegister?: () => void;
@@ -42,7 +43,7 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<LoginFormData>({
+  } = useForm<LoginFormInput, unknown, LoginFormData>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
       identifier: "",
