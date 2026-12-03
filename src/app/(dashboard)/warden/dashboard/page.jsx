@@ -95,9 +95,6 @@ export default function WardenDashboardPage() {
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
             Hostel Administration & Clearances
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Live surveillance, pending outpasses, and resident clearance queue
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/warden/student-allocation">
@@ -152,9 +149,6 @@ export default function WardenDashboardPage() {
               <h3 className="font-bold text-base text-text-dark dark:text-white">
                 Pending Outpass Clearance Queue
               </h3>
-              <p className="text-xs text-text-muted dark:text-slate-400">
-                Students waiting for warden verification and gate QR issuance
-              </p>
             </div>
             <Link
               href="/warden/approvals"
@@ -174,7 +168,7 @@ export default function WardenDashboardPage() {
               {pendingPasses.slice(0, 5).map((pass) => (
                 <div
                   key={pass.id}
-                  className={`py-3 px-2 flex items-center justify-between gap-4 rounded-lg transition-colors ${
+                  className={`py-3 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-lg transition-colors ${
                     pass.emergency
                       ? "bg-rose-50/70 dark:bg-rose-950/20 border-l-4 border-l-rose-500 pl-3"
                       : ""
@@ -202,24 +196,23 @@ export default function WardenDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-none">
+                  <div className="flex items-center gap-2 flex-none self-end sm:self-center">
                     <Button
                       size="xs"
-                      variant="outline"
-                      className="text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-                      onClick={() => handleApprove(pass.id)}
-                      leftIcon={Check}
-                    >
-                      Approve
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      variant="danger"
+                      className="whitespace-nowrap"
                       onClick={() => handleReject(pass.id)}
                       leftIcon={X}
                     >
-                      Reject
+                      Not Recommended
+                    </Button>
+                    <Button
+                      size="xs"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm whitespace-nowrap"
+                      onClick={() => handleApprove(pass.id)}
+                      leftIcon={Check}
+                    >
+                      Recommend
                     </Button>
                   </div>
                 </div>

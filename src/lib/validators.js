@@ -229,9 +229,7 @@ export function getPasswordStrength(password = "") {
 }
 
 export const loginSchema = z.object({
-  role: z.enum(["student", "admin"]).optional(),
-  tab: z.enum(["student", "staff"]).optional(),
-  identifier: z.string().trim().min(1, "Identifier is required"),
+  identifier: z.string().trim().min(1, "Email Address or Login ID is required"),
   password: z.string().min(1, "Password is required"),
   rememberMe: z.boolean().default(true),
 });
@@ -345,30 +343,60 @@ export const homePassSchema = z
     }
   );
 
-// Student Profile Form Schema (Updated for Unified Card, Additional Info & Optional Guardian)
-export const studentProfileSchema = z.object({
-  name: z.string().trim().min(2, "Name must be at least 2 characters").optional(),
-  email: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
-  collegeEmail: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
-  phone: indianPhoneSchema,
-  gender: z.string().optional().or(z.literal("")),
-  department: z.string().optional(),
-  year: z.any().optional(),
-  regNo: z.string().optional(),
-  roomNumber: z.string().trim().optional().nullable(),
-  bloodGroup: z.string().optional().or(z.literal("")),
-  dob: z.string().optional().or(z.literal("")),
-  address: z.string().optional().or(z.literal("")),
-  fatherName: z.string().trim().min(2, "Father name must be at least 2 characters").max(50, "Max 50 characters"),
-  fatherPhone: indianPhoneSchema,
-  motherName: z.string().trim().min(2, "Mother name must be at least 2 characters").max(50, "Max 50 characters"),
-  motherPhone: indianPhoneSchema,
-  guardianName: z.string().trim().max(50).optional().or(z.literal("")),
-  guardianPhone: optionalIndianPhoneSchema,
-  floor: z.string().optional().nullable(),
-  guardianRelation: z.string().optional(),
-  guardianAltPhone: z.string().optional(),
-});
+// Student Profile Form Schema (12 required profile fields + optional Parent/Guardian Details)
+export const studentProfileSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").optional(),
+    email: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
+    collegeEmail: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
+    phone: indianPhoneSchema,
+    gender: z.string().optional().or(z.literal("")),
+    department: z.string().optional(),
+    year: z
+      .union([z.number(), z.string()])
+      .optional()
+      .refine(
+        (v) => v === undefined || v === null || v === "" || [1, 2, 3, 4].includes(Number(String(v).replace(/\D/g, ""))),
+        "Please select a supported academic year (1st Year to 4th Year)"
+      ),
+    regNo: z.string().optional(),
+    roomNumber: z.string().trim().optional().nullable(),
+    bloodGroup: z.string().optional().or(z.literal("")),
+    dob: z.string().optional().or(z.literal("")),
+    address: z.string().optional().or(z.literal("")),
+    fatherName: z
+      .string()
+      .trim()
+      .max(50, "Max 50 characters")
+      .refine((v) => !v || v.length >= 2, "Father name must be at least 2 characters")
+      .optional()
+      .or(z.literal("")),
+    fatherPhone: optionalIndianPhoneSchema,
+    motherName: z
+      .string()
+      .trim()
+      .max(50, "Max 50 characters")
+      .refine((v) => !v || v.length >= 2, "Mother name must be at least 2 characters")
+      .optional()
+      .or(z.literal("")),
+    motherPhone: optionalIndianPhoneSchema,
+    guardianName: z.string().trim().max(50).optional().or(z.literal("")),
+    guardianPhone: optionalIndianPhoneSchema,
+    floor: z.string().optional().nullable(),
+    guardianRelation: z.string().optional(),
+    guardianAltPhone: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const studentPhone = data.phone ? data.phone.trim() : "";
+    const guardPhone = data.guardianPhone ? data.guardianPhone.trim() : "";
+    if (studentPhone && guardPhone && studentPhone === guardPhone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Parent / Guardian mobile number cannot be the same as the student's mobile number",
+        path: ["guardianPhone"],
+      });
+    }
+  });
 
 // WIZARD SCHEMAS
 // (Wizard Step 1: step1Schema is defined above with roomNo and phone)

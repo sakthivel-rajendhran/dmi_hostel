@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
+import { sendPushToUser } from "@/lib/server/webPush.js";
 
 export const dynamic = "force-dynamic";
 
@@ -200,6 +201,14 @@ export async function POST(request) {
 
       await conn.commit();
 
+      await sendPushToUser(studentId, {
+        title: "Gate Exit Confirmed",
+        body: `Your departure through ${gateName} has been recorded.`,
+        type: "gate_exit",
+        passId,
+        url: `/student/passes/${passId}`,
+      });
+
       return NextResponse.json({
         ok: true,
         data: {
@@ -265,6 +274,16 @@ export async function POST(request) {
       );
 
       await conn.commit();
+
+      await sendPushToUser(studentId, {
+        title: "Campus Return Confirmed",
+        body: isLate
+          ? `Late return recorded (${lateByMinutes}m overdue) through ${gateName}.`
+          : `Safe return confirmed through ${gateName}. Welcome back!`,
+        type: "gate_entry",
+        passId,
+        url: `/student/passes/${passId}`,
+      });
 
       return NextResponse.json({
         ok: true,

@@ -84,10 +84,7 @@ export default function WardenStudentsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Hostel Residents Roster"
-        subtitle="Manage enrolled students, room assignments, floor distribution and parent contacts"
-      />
+      <PageHeader title="Hostel Residents Roster" />
 
       {/* Filter and Search Bar */}
       <Card className="p-4 space-y-4">

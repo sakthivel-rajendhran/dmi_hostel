@@ -8,7 +8,6 @@ import {
   ShieldAlert,
   CheckCircle2,
   RefreshCw,
-  ArrowRight,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
@@ -36,7 +35,6 @@ export function DepartmentDashboard({ role = "staff" }) {
   };
 
   const needsAttention = dashData?.needsAttention || [];
-  const hodOverview = dashData?.hodOverview;
   const deptName = user?.departmentName || "Computer Science & Engineering";
   const deptCode = user?.dept || user?.department || "CSE";
   const assignedYears = user?.assignedYears || [];
@@ -90,36 +88,6 @@ export function DepartmentDashboard({ role = "staff" }) {
           </Link>
         </div>
       </div>
-
-      {/* HOD Monthly Quick Overview Strip */}
-      {isHod && hodOverview && (
-        <div className="p-4 rounded-xl bg-gradient-to-r from-violet-600/10 via-purple-600/5 to-transparent border border-violet-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-6 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-violet-600 animate-pulse" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
-                This Month's Department Performance
-              </span>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300">
-              Total Passes: <strong className="text-slate-900 dark:text-white font-bold">{hodOverview.monthTotalPasses}</strong>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300">
-              On-Time Return Rate: <strong className="text-emerald-600 font-bold">{hodOverview.onTimeReturnRate}</strong>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300">
-              Primary Destination: <strong className="text-slate-900 dark:text-white font-bold">{hodOverview.topDestination}</strong>
-            </div>
-          </div>
-          <Link
-            href="/hod/analytics"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300 shrink-0"
-          >
-            <span>Department Analytics</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      )}
 
       {/* 4 Simple Dashboard Statistic Cards (No Icons, Text-Focused) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

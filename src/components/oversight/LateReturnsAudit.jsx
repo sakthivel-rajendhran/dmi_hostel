@@ -207,9 +207,6 @@ export function LateReturnsAudit({ role = "correspondent" }) {
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Late Returns & Curfew Compliance Audit
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Read-only institutional audit of curfew violations, lateness duration & repeat offenders
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

@@ -23,6 +23,9 @@ import {
   MapPin,
   Shield,
   Building,
+  ChevronDown,
+  ChevronUp,
+  LogOut,
 } from "lucide-react";
 
 import { useAuth } from "@/hooks/use-auth.js";
@@ -31,6 +34,7 @@ import { studentProfileSchema } from "@/lib/validators.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Modal } from "@/components/ui/Modal.jsx";
 import { ProfilePhotoCropModal } from "@/components/profile/ProfilePhotoCropModal.jsx";
+import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
 import { validatePhotoFile } from "@/lib/utils/image.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 import { cn } from "@/lib/utils/cn.js";
@@ -77,7 +81,7 @@ function getInitials(rawName) {
 
 export default function StudentProfilePage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const studentId = user?.studentId || user?.id;
 
   const { data: profile, isLoading } = useMyProfile(studentId);
@@ -87,8 +91,11 @@ export default function StudentProfilePage() {
   // Section Edit Modes
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [isEditingParent, setIsEditingParent] = useState(false);
+  const [isParentExpanded, setIsParentExpanded] = useState(true);
   const [isEditingGuardian, setIsEditingGuardian] = useState(false);
   const [isSavingSection, setIsSavingSection] = useState(null); // 'profile' | 'parent' | 'guardian' | null
+  const [showSignOutModal, setShowSignOutModal] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
 
   // Photo Crop States
   const fileInputRef = useRef(null);
@@ -102,10 +109,12 @@ export default function StudentProfilePage() {
   const [showCompletionModal, setShowCompletionModal] = useState(false);
 
   // Form field refs for jump-to-field from completion modal
+  const yearRef = useRef(null);
   const phoneRef = useRef(null);
   const dobRef = useRef(null);
   const bloodGroupRef = useRef(null);
   const addressRef = useRef(null);
+  const guardianPhoneRef = useRef(null);
   const fatherNameRef = useRef(null);
   const fatherPhoneRef = useRef(null);
   const motherNameRef = useRef(null);
@@ -123,6 +132,7 @@ export default function StudentProfilePage() {
     mode: "onChange",
     defaultValues: {
       name: "",
+      year: "",
       phone: "",
       dob: "",
       bloodGroup: "",
@@ -141,6 +151,7 @@ export default function StudentProfilePage() {
     if (profile) {
       reset({
         name: profile.name || user?.name || "",
+        year: profile.year ? String(profile.year) : "",
         phone: profile.phone || "",
         dob: profile.dob || "",
         bloodGroup: profile.bloodGroup || "",
@@ -158,19 +169,16 @@ export default function StudentProfilePage() {
   // Form values watcher for real-time local completion calculation
   const watchedValues = watch();
 
-  // 14-Field Profile Completion Calculation strictly from saved MySQL database record
+  // 12-Field Profile Completion Calculation from saved MySQL database record
   const completionStats = useMemo(() => {
     const stats = calculateProfileCompletion(profile || {});
-    // Connect form field refs for the jump-to-field modal
     const refMap = {
+      year: yearRef,
       phone: phoneRef,
       dob: dobRef,
       bloodGroup: bloodGroupRef,
       address: addressRef,
-      fatherName: fatherNameRef,
-      fatherPhone: fatherPhoneRef,
-      motherName: motherNameRef,
-      motherPhone: motherPhoneRef,
+      guardianPhone: guardianPhoneRef,
     };
     const fieldsWithRefs = stats.fields.map((f) => ({
       ...f,
@@ -242,6 +250,32 @@ export default function StudentProfilePage() {
         return;
       }
 
+      const cleanPhone = watchedValues.phone?.trim() || "";
+      if (cleanPhone && !/^[6-9]\d{9}$/.test(cleanPhone)) {
+        toast.error("Enter a valid 10-digit student mobile number.");
+        setIsSavingSection(null);
+        return;
+      }
+
+      const cleanGuardianPhone = watchedValues.guardianPhone?.trim() || "";
+      if (cleanGuardianPhone && !/^[6-9]\d{9}$/.test(cleanGuardianPhone)) {
+        toast.error("Enter a valid 10-digit Parent / Guardian mobile number.");
+        setIsSavingSection(null);
+        return;
+      }
+      if (cleanPhone && cleanGuardianPhone && cleanPhone === cleanGuardianPhone) {
+        toast.error("Parent / Guardian mobile number cannot be the same as your own mobile number.");
+        setIsSavingSection(null);
+        return;
+      }
+
+      const selectedYear = Number(watchedValues.year || profile?.year || 0);
+      if (![1, 2, 3, 4].includes(selectedYear)) {
+        toast.error("Please select a supported Academic Year (1st Year to 4th Year).");
+        setIsSavingSection(null);
+        return;
+      }
+
       let finalPhotoUrl = profile?.photo || profile?.photoDataUrl || null;
 
       if (pendingPhotoFile) {
@@ -264,7 +298,9 @@ export default function StudentProfilePage() {
 
       const patch = {
         name: cleanName,
-        phone: watchedValues.phone?.trim() || "",
+        year: selectedYear,
+        phone: cleanPhone,
+        guardianPhone: cleanGuardianPhone,
         dob: watchedValues.dob || "",
         bloodGroup: watchedValues.bloodGroup || "",
         address: watchedValues.address?.trim() || "",
@@ -279,7 +315,7 @@ export default function StudentProfilePage() {
       setPendingPhotoFile(null);
       setPendingPhotoPreview(null);
       setIsEditingProfile(false);
-      toast.success("Student name and profile updated successfully!");
+      toast.success("Student profile updated successfully!");
     } catch (err) {
       toast.error(err.message || "Failed to update profile.");
     } finally {
@@ -294,7 +330,9 @@ export default function StudentProfilePage() {
       reset({
         ...watchedValues,
         name: profile.name || user?.name || "",
+        year: profile.year ? String(profile.year) : "",
         phone: profile.phone || "",
+        guardianPhone: profile.guardianPhone || "",
         dob: profile.dob || "",
         bloodGroup: profile.bloodGroup || "",
         address: profile.address || "",
@@ -305,15 +343,37 @@ export default function StudentProfilePage() {
     setIsEditingProfile(false);
   };
 
-  // Section 2: Save Parent Details
+  // Section 2: Save Parent Details (Optional section - may be left empty)
   const handleSaveParentSection = async () => {
     try {
+      const fName = watchedValues.fatherName?.trim() || "";
+      const fPhone = watchedValues.fatherPhone?.trim() || "";
+      const mName = watchedValues.motherName?.trim() || "";
+      const mPhone = watchedValues.motherPhone?.trim() || "";
+
+      if (fName && fName.length < 2) {
+        toast.error("Father name must be at least 2 characters if entered.");
+        return;
+      }
+      if (fPhone && !/^[6-9]\d{9}$/.test(fPhone)) {
+        toast.error("Father mobile number must be a valid 10-digit Indian mobile number.");
+        return;
+      }
+      if (mName && mName.length < 2) {
+        toast.error("Mother name must be at least 2 characters if entered.");
+        return;
+      }
+      if (mPhone && !/^[6-9]\d{9}$/.test(mPhone)) {
+        toast.error("Mother mobile number must be a valid 10-digit Indian mobile number.");
+        return;
+      }
+
       setIsSavingSection("parent");
       const patch = {
-        fatherName: watchedValues.fatherName?.trim() || "",
-        fatherPhone: watchedValues.fatherPhone?.trim() || "",
-        motherName: watchedValues.motherName?.trim() || "",
-        motherPhone: watchedValues.motherPhone?.trim() || "",
+        fatherName: fName,
+        fatherPhone: fPhone,
+        motherName: mName,
+        motherPhone: mPhone,
       };
 
       await updateMutation.mutateAsync({ studentId, patch });
@@ -343,10 +403,20 @@ export default function StudentProfilePage() {
   // Section 3: Save Guardian Details
   const handleSaveGuardianSection = async () => {
     try {
+      const gPhone = watchedValues.guardianPhone?.trim() || "";
+      const sPhone = (watchedValues.phone || profile?.phone || "").trim();
+      if (gPhone && !/^[6-9]\d{9}$/.test(gPhone)) {
+        toast.error("Enter a valid 10-digit Guardian mobile number.");
+        return;
+      }
+      if (gPhone && sPhone && gPhone === sPhone) {
+        toast.error("Parent / Guardian mobile number cannot be the same as your own mobile number.");
+        return;
+      }
       setIsSavingSection("guardian");
       const patch = {
         guardianName: watchedValues.guardianName?.trim() || "",
-        guardianPhone: watchedValues.guardianPhone?.trim() || "",
+        guardianPhone: gPhone,
       };
 
       await updateMutation.mutateAsync({ studentId, patch });
@@ -378,9 +448,10 @@ export default function StudentProfilePage() {
     [studentName]
   );
   const department = profile?.dept || profile?.department || "—";
+  const effectiveYearValue = watchedValues.year || profile?.year;
   const academicYear =
-    YEAR_DISPLAY_MAP[profile?.year] ||
-    (profile?.year ? `${profile.year}th Year` : "—");
+    YEAR_DISPLAY_MAP[Number(effectiveYearValue)] ||
+    (effectiveYearValue ? `${effectiveYearValue}th Year` : "—");
   const regNo = profile?.regNo || profile?.regNumber || "—";
   const roomNo = profile?.roomNumber || profile?.room || profile?.roomNo || "—";
   const studentUid = profile?.studentId || user?.studentId || studentId;
@@ -397,8 +468,87 @@ export default function StudentProfilePage() {
   const ringCircumference = 2 * Math.PI * ringRadius; // ~314.159
   const ringOffset = ringCircumference * (1 - completionStats.percentage / 100);
 
+  const handleConfirmSignOut = async () => {
+    try {
+      setIsSigningOut(true);
+      await logout();
+      setShowSignOutModal(false);
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
+
   return (
     <div className="w-full max-w-4xl mx-auto space-y-5 pb-28 md:pb-12 text-slate-800 select-none animate-in fade-in duration-300">
+      {/* ========================================================= */}
+      {/* 0. PROFILE COMPLETION PROGRESS BAR (80% REQUIREMENT)      */}
+      {/* ========================================================= */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm px-4 py-3.5 sm:px-6 sm:py-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {completionStats.meets80Threshold ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+            )}
+            <span className="text-xs sm:text-sm font-bold text-slate-800">
+              Profile Completion
+            </span>
+            <span
+              className={cn(
+                "text-[10px] font-bold px-2 py-0.5 rounded-full border",
+                completionStats.meets80Threshold
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-amber-50 text-amber-700 border-amber-200"
+              )}
+            >
+              {completionStats.meets80Threshold ? "Gate Pass Unlocked (80%+)" : "80% Required for Gate Pass"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs sm:text-sm font-extrabold text-slate-900">
+              {completionStats.percentage}%{" "}
+              <span className="text-[11px] font-medium text-slate-500">
+                ({completionStats.filledCount}/{completionStats.totalRequired})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowCompletionModal(true)}
+              className="text-xs font-bold text-primary hover:underline cursor-pointer"
+            >
+              View Checklist
+            </button>
+          </div>
+        </div>
+
+        <div className="relative w-full h-2.5 rounded-full bg-slate-100 overflow-hidden border border-slate-200/60">
+          <div
+            className={cn(
+              "h-full rounded-full transition-all duration-500",
+              completionStats.meets80Threshold ? "bg-emerald-500" : "bg-amber-500"
+            )}
+            style={{ width: `${completionStats.percentage}%` }}
+          />
+          <div
+            className="absolute top-0 bottom-0 w-0.5 bg-slate-500/60"
+            style={{ left: "80%" }}
+            title="80% Minimum Requirement"
+          />
+        </div>
+
+        {!completionStats.meets80Threshold && (
+          <p className="text-[11px] text-amber-800 font-medium">
+            Complete at least 80% of your profile to apply for a Gate Pass.
+            {completionStats.missingFields?.length > 0 && (
+              <span className="text-slate-600">
+                {" "}Missing: {completionStats.missingFields.join(", ")}.
+              </span>
+            )}
+          </p>
+        )}
+      </div>
       
       {/* ========================================================= */}
       {/* 1. STUDENT PROFILE CARD (TWO SEPARATE AREAS: PHOTO & INFO)*/}
@@ -502,18 +652,31 @@ export default function StudentProfilePage() {
 
                 {/* 2. Student Details - MIDDLE (Two-column grid) */}
                 <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                  {/* Row 1: Year | Department */}
+                  {/* Row 1: Year (Editable) | Department */}
                   <div>
                     <label className="block text-[10px] sm:text-xs font-semibold text-slate-600 mb-0.5">
                       Year
                     </label>
-                    <input
-                      type="text"
-                      value={academicYear}
-                      readOnly
-                      disabled
-                      className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100/80 text-slate-700 text-xs sm:text-sm font-semibold cursor-not-allowed"
-                    />
+                    <select
+                      {...register("year")}
+                      ref={(el) => {
+                        register("year").ref(el);
+                        yearRef.current = el;
+                      }}
+                      data-testid="student-year-select"
+                      className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:bg-white focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/20 text-xs sm:text-sm font-semibold"
+                    >
+                      <option value="">Select Year</option>
+                      <option value="1">1st Year</option>
+                      <option value="2">2nd Year</option>
+                      <option value="3">3rd Year</option>
+                      <option value="4">4th Year</option>
+                    </select>
+                    {errors.year && (
+                      <p className="text-[9px] font-bold text-red-500 mt-0.5">
+                        {errors.year.message}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[10px] sm:text-xs font-semibold text-slate-600 mb-0.5">
@@ -617,18 +780,42 @@ export default function StudentProfilePage() {
                     />
                   </div>
 
-                  {/* Row 5: Gender */}
-                  <div>
-                    <label className="block text-[10px] sm:text-xs font-semibold text-slate-600 mb-0.5">
-                      Gender
-                    </label>
-                    <input
-                      type="text"
-                      value={watchedValues.gender || profile?.gender || "—"}
-                      readOnly
-                      disabled
-                      className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100/80 text-slate-700 text-xs sm:text-sm font-semibold cursor-not-allowed"
-                    />
+                  {/* Row 5: Gender | Parent / Guardian Mobile Number */}
+                  <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="block text-[10px] sm:text-xs font-semibold text-slate-600 mb-0.5">
+                        Gender
+                      </label>
+                      <input
+                        type="text"
+                        value={watchedValues.gender || profile?.gender || "—"}
+                        readOnly
+                        disabled
+                        className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100/80 text-slate-700 text-xs sm:text-sm font-semibold cursor-not-allowed"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] sm:text-xs font-semibold text-slate-600 mb-0.5">
+                        Parent / Guardian Mobile No.
+                      </label>
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        data-testid="student-guardian-phone-input"
+                        {...register("guardianPhone")}
+                        ref={(el) => {
+                          register("guardianPhone").ref(el);
+                          guardianPhoneRef.current = el;
+                        }}
+                        className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:bg-white focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/20 text-xs sm:text-sm font-semibold"
+                        placeholder="10-digit parent/guardian mobile"
+                      />
+                      {errors.guardianPhone && (
+                        <p className="text-[9px] font-bold text-red-500 mt-0.5">
+                          {errors.guardianPhone.message}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -770,17 +957,28 @@ export default function StudentProfilePage() {
                     </span>
                   </div>
 
-                  {/* Row 5: Gender */}
-                  {(profile?.gender || watchedValues.gender) && (
-                    <div>
+                  {/* Row 5: Gender | Parent / Guardian Mobile Number */}
+                  <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-x-2.5 gap-y-2 sm:gap-x-5 sm:gap-y-3">
+                    <div className="min-w-0">
                       <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 uppercase tracking-wider">
                         Gender
                       </span>
                       <span className="text-xs sm:text-sm font-semibold text-slate-800">
-                        {watchedValues.gender || profile?.gender}
+                        {watchedValues.gender || profile?.gender || "—"}
                       </span>
                     </div>
-                  )}
+                    <div className="min-w-0">
+                      <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                        Parent / Guardian Mobile No.
+                      </span>
+                      <span
+                        data-testid="student-guardian-phone-display"
+                        className="text-xs sm:text-sm font-semibold text-slate-800 break-words"
+                      >
+                        {watchedValues.guardianPhone || profile?.guardianPhone || "—"}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* 3. Address - BOTTOM */}
@@ -799,31 +997,50 @@ export default function StudentProfilePage() {
       </div>
 
       {/* ========================================================= */}
-      {/* 2. PARENT DETAILS CARD (COMPLETELY SEPARATE CARD)        */}
+      {/* 2. PARENT DETAILS CARD (OPTIONAL & EXPANDABLE)           */}
       {/* ========================================================= */}
       <div className="relative bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden p-4 sm:p-6 md:p-8 space-y-3.5">
         {/* Header */}
-        <div className="flex items-center justify-between pb-1 border-b border-slate-100/80">
-          <div className="flex items-center gap-1.5">
-            <User className="w-4 h-4 text-primary shrink-0" />
-            <h3 className="text-xs sm:text-sm font-bold text-slate-800">
-              Parent Details
-            </h3>
+        <div className="flex items-center justify-between pb-1 border-b border-slate-100/80 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <User className="w-4 h-4 text-primary shrink-0" />
+              <h3 className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                Parent Details
+              </h3>
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
+              Optional
+            </span>
           </div>
-          {!isEditingParent && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isEditingParent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsParentExpanded(true);
+                  setIsEditingParent(true);
+                }}
+                aria-label="Edit Parent Details"
+                title="Edit Parent Details"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200/80 shadow-xs flex items-center justify-center text-slate-600 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setIsEditingParent(true)}
-              aria-label="Edit Parent Details"
-              title="Edit Parent Details"
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200/80 shadow-xs flex items-center justify-center text-slate-600 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0"
+              onClick={() => setIsParentExpanded((prev) => !prev)}
+              aria-label={isParentExpanded ? "Collapse Parent Details" : "Expand Parent Details"}
+              title={isParentExpanded ? "Collapse" : "Expand"}
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200/80 shadow-xs flex items-center justify-center text-slate-600 transition-all duration-150 cursor-pointer shrink-0"
             >
-              <Pencil className="w-3.5 h-3.5" />
+              {isParentExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
-          )}
+          </div>
         </div>
 
-        {isEditingParent ? (
+        {!isParentExpanded ? null : isEditingParent ? (
           /* Editable Form Controls for Parents */
           <div className="space-y-3 pt-1">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
@@ -1050,6 +1267,75 @@ export default function StudentProfilePage() {
       </div>
 
       {/* ========================================================= */}
+      {/* 4. BACKGROUND PUSH NOTIFICATIONS                          */}
+      {/* ========================================================= */}
+      <PushNotificationCard />
+
+      {/* ========================================================= */}
+      {/* 5. ACCOUNT SESSION & SIGN OUT BUTTON                      */}
+      {/* ========================================================= */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl shadow-sm p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h3 className="text-xs sm:text-sm font-bold text-slate-800">
+            Account Session
+          </h3>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
+            Sign out from the Student Portal on this device.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setShowSignOutModal(true)}
+          leftIcon={LogOut}
+          data-testid="student-profile-signout-btn"
+          className="border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 font-bold text-xs sm:text-sm shrink-0"
+        >
+          Sign Out
+        </Button>
+      </div>
+
+      {/* ========================================================= */}
+      {/* SIGN OUT CONFIRMATION MODAL                               */}
+      {/* ========================================================= */}
+      {showSignOutModal && (
+        <Modal
+          isOpen={showSignOutModal}
+          onClose={() => !isSigningOut && setShowSignOutModal(false)}
+          title="Confirm Sign Out"
+          className="max-w-sm w-full"
+        >
+          <div className="space-y-4 pt-1">
+            <p className="text-xs sm:text-sm text-slate-600">
+              Are you sure you want to sign out of the Student Portal? You will need to sign in again to submit or view passes.
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowSignOutModal(false)}
+                disabled={isSigningOut}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={isSigningOut}
+                onClick={handleConfirmSignOut}
+                leftIcon={isSigningOut ? undefined : LogOut}
+                className="bg-red-600 hover:bg-red-700 text-white font-bold"
+              >
+                Sign Out
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ========================================================= */}
       {/* COMPLETION BREAKDOWN MODAL                                */}
       {/* ========================================================= */}
       {showCompletionModal && (
@@ -1066,7 +1352,7 @@ export default function StudentProfilePage() {
                 <span className="text-slate-700 flex items-center gap-1.5">
                   <CheckCircle2
                     className={`w-4 h-4 ${
-                      completionStats.is100Percent ? "text-emerald-500" : "text-primary"
+                      completionStats.meets80Threshold ? "text-emerald-500" : "text-primary"
                     }`}
                   />
                   Overall Completion
@@ -1078,19 +1364,19 @@ export default function StudentProfilePage() {
               <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
                 <div
                   className={`h-full transition-all duration-500 ${
-                    completionStats.is100Percent ? "bg-emerald-500" : "bg-primary"
+                    completionStats.meets80Threshold ? "bg-emerald-500" : "bg-amber-500"
                   }`}
                   style={{ width: `${completionStats.percentage}%` }}
                 />
               </div>
               <p className="text-[11px] text-slate-500">
-                {completionStats.is100Percent
-                  ? "Your profile is 100% complete! All essential hostel resident fields are in place."
-                  : "Complete all 14 required fields below to reach 100% profile status. Guardian details are optional."}
+                {completionStats.meets80Threshold
+                  ? "Your profile meets the 80%+ requirement to apply for a Gate Pass! Parent & Guardian details cards are optional."
+                  : "Complete at least 80% of these 12 required fields to unlock Gate Pass applications. Parent & Guardian details cards are optional."}
               </p>
             </div>
 
-            {/* Checklist of all 14 fields */}
+            {/* Checklist of all 12 required fields */}
             <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
               {completionStats.fields.map((field) => (
                 <div

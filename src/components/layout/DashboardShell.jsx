@@ -41,6 +41,7 @@ import { ROLE_CONFIG, ROLES } from "@/config/roles.js";
 import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
 import { PwaInstallPrompt } from "@/components/common/PwaInstallPrompt.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
+import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
 import { cn } from "@/lib/utils/cn.js";
 
@@ -77,7 +78,6 @@ export function DashboardShell({ children }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
   // Read sidebar collapsed preference
   useEffect(() => {
@@ -97,9 +97,8 @@ export function DashboardShell({ children }) {
     }
   };
 
-  const handleLogout = () => {
-    logout();
-    router.push("/");
+  const handleLogout = async () => {
+    await logout();
   };
 
   const roleKey = user?.role || ROLES.WARDEN;
@@ -283,48 +282,27 @@ export function DashboardShell({ children }) {
             <PwaInstallPrompt variant="pill" />
             <NotificationBell />
 
-            {/* User Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="flex items-center gap-2 p-1 rounded-full hover:ring-2 hover:ring-primary/20 transition"
-              >
-                <Avatar name={user?.name || "Admin"} size="sm" status="online" />
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
-              </button>
-
-              {isUserMenuOpen && (
-                <div
-                  className="absolute right-0 mt-2 w-52 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-2 z-50 animate-scale-in"
-                  onClick={() => setIsUserMenuOpen(false)}
-                >
-                  <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 mb-1">
-                    <p className="text-xs font-bold text-text-dark dark:text-white truncate">
-                      {user?.name || "Administrator"}
-                    </p>
-                    <p className="text-[11px] text-text-muted dark:text-slate-400 truncate">
-                      {user?.email || "admin@dmi.edu"}
-                    </p>
-                  </div>
-                  {(roleKey === ROLES.STAFF || roleKey === ROLES.HOD) && (
-                    <Link
-                      href={roleKey === ROLES.HOD ? "/hod/profile" : "/staff/profile"}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition text-left cursor-pointer mb-1"
-                    >
-                      <User className="w-4 h-4 text-slate-500" />
-                      <span>Profile</span>
-                    </Link>
-                  )}
-                  <button
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 rounded-xl transition text-left cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            {/* User Dropdown (Warden, Staff, HOD, Correspondent) */}
+            <AccountMenuDropdown
+              user={user}
+              displayName={user?.name || "Administrator"}
+              subtitle={user?.email || currentRoleConfig.label || "admin@dmi.edu"}
+              items={
+                roleKey === ROLES.STAFF || roleKey === ROLES.HOD
+                  ? [
+                      {
+                        label: "Profile",
+                        href: roleKey === ROLES.HOD ? "/hod/profile" : "/staff/profile",
+                        icon: User,
+                      },
+                    ]
+                  : []
+              }
+              onLogout={handleLogout}
+              hideChevronOnMobile={true}
+              menuId="dashboard-user-menu"
+              menuLabel={`${currentRoleConfig.label} account menu`}
+            />
           </div>
         </header>
 

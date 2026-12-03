@@ -306,7 +306,6 @@ export default function StudentAllocationPage() {
     <div className="space-y-6">
       <PageHeader
         title="Student Registration Requests"
-        subtitle="Review, inspect details, approve, or reject new student registrations before login access is granted."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {selectionMode && selected.size > 0 && (

@@ -169,9 +169,6 @@ export function DepartmentInsights({ role = "correspondent" }) {
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Department Insights & Comparative Analytics
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Cross-department hosteller census, outpass quotas, curfew adherence and recommendation activity
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -216,9 +213,6 @@ export function DepartmentInsights({ role = "correspondent" }) {
             Red Disciplinary Alert &gt; 20%
           </span>
         </div>
-        <span className="text-[11px] text-text-muted dark:text-slate-400 hidden sm:inline">
-          Configured in workflow policy
-        </span>
       </div>
 
       {/* Comparative Department Table */}

@@ -12,6 +12,7 @@ export async function GET(request) {
     const department = searchParams.get("department") || searchParams.get("dept");
     const status = searchParams.get("status");
     const type = searchParams.get("type");
+    const includeAllTypes = searchParams.get("includeAllTypes") === "1";
     const search = (searchParams.get("search") || "").toLowerCase().trim();
 
     // Check server session cookie
@@ -43,7 +44,9 @@ export async function GET(request) {
 
     // 2. Staff Scoping
     if (effectiveRole === "staff") {
-      whereClauses.push("o.type = 'Home Pass'");
+      if (!includeAllTypes) {
+        whereClauses.push("o.type = 'Home Pass'");
+      }
 
       if (effectiveUserId === "FY_STAFF") {
         whereClauses.push("(o.year = 1 OR o.assigned_staff_user_id = 'FY_STAFF')");
@@ -54,7 +57,7 @@ export async function GET(request) {
           "(o.assigned_staff_user_id = ? OR (o.department = ? AND o.year IN (2, 3, 4))) AND o.year != 1"
         );
         params.push(effectiveUserId, normCode);
-      } else if (department && department !== "all") {
+      } else if (department && department !== "all" && department !== "ALL") {
         if (department === "FY" || department === "FIRST_YEAR") {
           whereClauses.push("o.year = 1");
         } else {
@@ -67,13 +70,15 @@ export async function GET(request) {
 
     // 3. HOD Scoping
     if (effectiveRole === "hod") {
-      whereClauses.push("o.type = 'Home Pass'");
+      if (!includeAllTypes) {
+        whereClauses.push("o.type = 'Home Pass'");
 
-      // Sequential Queue Requirement: HOD only sees passes recommended by Staff (or already acted on by HOD)
-      if (status && status.toLowerCase() === "pending") {
-        whereClauses.push("o.staff_approval_status = 'APPROVED' AND o.hod_approval_status = 'PENDING'");
-      } else {
-        whereClauses.push("(o.staff_approval_status = 'APPROVED' OR o.hod_approval_status IN ('APPROVED', 'REJECTED'))");
+        // Sequential Queue Requirement: HOD only sees passes recommended by Staff (or already acted on by HOD)
+        if (status && status.toLowerCase() === "pending") {
+          whereClauses.push("o.staff_approval_status = 'APPROVED' AND o.hod_approval_status = 'PENDING'");
+        } else {
+          whereClauses.push("(o.staff_approval_status = 'APPROVED' OR o.hod_approval_status IN ('APPROVED', 'REJECTED'))");
+        }
       }
 
       if (effectiveUserId === "FY_HOD") {
@@ -85,7 +90,7 @@ export async function GET(request) {
           "(o.assigned_hod_user_id = ? OR (o.department = ? AND o.year IN (2, 3, 4))) AND o.year != 1"
         );
         params.push(effectiveUserId, normCode);
-      } else if (department && department !== "all") {
+      } else if (department && department !== "all" && department !== "ALL") {
         if (department === "FY" || department === "FIRST_YEAR") {
           whereClauses.push("o.year = 1");
         } else {
@@ -157,6 +162,7 @@ export async function GET(request) {
         s.mother_name,
         s.mother_phone,
         s.photo_url AS student_photo,
+        EXISTS(SELECT 1 FROM student_photos sp WHERE sp.student_id = o.student_id OR sp.student_id = s.student_id OR sp.user_id = o.student_id) AS has_photo_blob,
         (SELECT sl.gate_id FROM security_logs sl WHERE (sl.pass_id = o.id OR sl.pass_id = o.pass_number) ORDER BY sl.timestamp DESC LIMIT 1) AS last_gate_id
       FROM outpasses o
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
@@ -173,6 +179,8 @@ export async function GET(request) {
         (r.pass_number || "").toLowerCase().includes(search) ||
         (r.student_name || "").toLowerCase().includes(search) ||
         (r.student_id || "").toLowerCase().includes(search) ||
+        (r.reg_no || "").toLowerCase().includes(search) ||
+        (r.room_number || "").toLowerCase().includes(search) ||
         (r.destination || "").toLowerCase().includes(search) ||
         (r.reason || "").toLowerCase().includes(search)
       );
@@ -185,6 +193,11 @@ export async function GET(request) {
       const isOverdue = isOut && isExpPast;
       const effectiveStatus = isOverdue ? "overdue" : r.status;
       const parentContact = resolveParentContact(r);
+
+      const hasStoredPhoto = Boolean(r.has_photo_blob) || (Boolean(r.student_photo) && !String(r.student_photo).startsWith("/api/student/profile/photo"));
+      const resolvedPhoto = hasStoredPhoto
+        ? (r.student_photo || `/api/student/profile/photo?studentId=${encodeURIComponent(r.student_id)}`)
+        : null;
 
       return {
         id: r.id,
@@ -256,9 +269,9 @@ export async function GET(request) {
         guardianRelation: parentContact.parentRelation || "",
         guardian_relation: parentContact.parentRelation || "",
         studentPhone: r.student_phone || "",
-        photoUrl: r.student_photo || (r.student_id ? `/api/student/profile/photo?studentId=${encodeURIComponent(r.student_id)}` : null),
-        studentPhoto: r.student_photo || (r.student_id ? `/api/student/profile/photo?studentId=${encodeURIComponent(r.student_id)}` : null),
-        photo_url: r.student_photo || (r.student_id ? `/api/student/profile/photo?studentId=${encodeURIComponent(r.student_id)}` : null),
+        photoUrl: resolvedPhoto,
+        studentPhoto: resolvedPhoto,
+        photo_url: resolvedPhoto,
         qrToken: r.qr_token || null,
         qr_token: r.qr_token || null,
 

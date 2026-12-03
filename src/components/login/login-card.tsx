@@ -17,7 +17,6 @@ import {
   Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { RoleSelector } from "./role-selector";
 import { loginSchema } from "@/lib/validators.js";
 import { useAuth } from "@/hooks/use-auth.js";
 import { getHomeRoute } from "@/config/roles.js";
@@ -28,13 +27,12 @@ type LoginFormData = z.infer<typeof loginSchema>;
 interface LoginCardProps {
   onOpenRegister?: () => void;
   onOpenForgotPassword?: () => void;
-  formRef?: React.RefObject<any>;
+  formRef?: React.RefObject<HTMLFormElement | null>;
 }
 
 export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardProps) {
   const router = useRouter();
   const { login } = useAuth();
-  const [role, setRole] = useState<"student" | "admin">("student");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -43,51 +41,40 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm<LoginFormData>({
-    resolver: zodResolver(loginSchema) as any,
+    resolver: zodResolver(loginSchema),
     defaultValues: {
-      role: "student",
       identifier: "",
       password: "",
       rememberMe: true,
     },
   });
 
-  const handleRoleChange = (newRole: "student" | "admin") => {
-    setRole(newRole);
-    setValue("role", newRole);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-  };
-
   const onSubmit = async (data: LoginFormData) => {
     setErrorMessage(null);
     setSuccessMessage(null);
     setIsLoading(true);
 
-    await new Promise((resolve) => setTimeout(resolve, 450));
-
-    const result = await login(data.role, data.identifier, data.password);
+    const result = await login({
+      identifier: data.identifier,
+      password: data.password,
+      rememberMe: data.rememberMe,
+    });
 
     if (result && result.success) {
       if (result.session?.mustChangePassword) {
         setSuccessMessage("First login detected. Redirecting to set your permanent password...");
         setTimeout(() => {
           router.push("/change-password");
-        }, 500);
+        }, 400);
       } else {
-        const userRole = result.session?.role || (data.role === "student" ? "student" : "warden");
+        const userRole = result.session?.role;
         const dest = getHomeRoute(userRole);
-        setSuccessMessage(
-          data.role === "student"
-            ? "Welcome back! Loading Resident Portal..."
-            : "Authenticated. Loading Portal..."
-        );
+        setSuccessMessage("Signed in successfully. Redirecting to your portal...");
         setTimeout(() => {
           router.push(dest);
-        }, 500);
+        }, 400);
       }
     } else {
       setErrorMessage(result?.message || "Invalid credentials provided.");
@@ -156,16 +143,6 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
 
       <div suppressHydrationWarning className="relative w-full flex flex-col justify-between">
         <div>
-          {/* Role Segmented Selector */}
-          <div
-            suppressHydrationWarning
-            style={{
-              marginTop: "clamp(6px, 1.2vh, 12px)",
-            }}
-          >
-            <RoleSelector role={role} onSelect={handleRoleChange} disabled={isLoading} />
-          </div>
-
       {/* Alert Banners */}
       <AnimatePresence mode="wait">
         {errorMessage && (
@@ -208,9 +185,9 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
               <Mail className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <input
-              type={role === "student" ? "text" : "email"}
+              type="text"
               autoComplete="username"
-              placeholder={role === "student" ? "Student ID / Reg No / Email" : "Staff / Admin Gmail"}
+              placeholder="Email Address / Login ID"
               {...register("identifier")}
               disabled={isLoading}
               style={{
@@ -303,7 +280,7 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
           ) : (
             <>
               <LogIn className="w-4 h-4" />
-              <span>Login</span>
+              <span>Sign In</span>
             </>
           )}
         </button>
@@ -323,31 +300,23 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
         <div className="flex-1 h-px bg-slate-300/70 dark:bg-white/10" />
       </div>
 
-      {/* Secondary Action: Register or Admin Note */}
-      {role === "student" ? (
-        <button
-          type="button"
-          onClick={onOpenRegister}
-          style={{
-            height: "clamp(44px, 5.6vh, 56px)",
-          }}
-          className="w-full rounded-2xl border border-slate-200 dark:border-white/10 bg-white/50 dark:bg-white/5 hover:bg-white/90 dark:hover:bg-white/10 backdrop-blur-md text-[11px] sm:text-xs font-medium text-[#111936] dark:text-white flex items-center justify-center gap-2 transition-all duration-200 hover:shadow-sm"
-        >
-          <UserPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary-blue dark:text-indigo-400" />
-          <span>
-            New Student?{" "}
-            <strong className="text-primary-blue dark:text-indigo-400 font-semibold">
-              Create an Account
-            </strong>
-          </span>
-        </button>
-      ) : (
-        <div className="text-center py-2 px-3 rounded-2xl bg-slate-100/50 dark:bg-white/5 border border-slate-200/50 dark:border-white/5">
-          <p className="text-[11px] text-[#5B6485] dark:text-slate-400 font-medium">
-            Authorized College Staff & Admin Portal
-          </p>
-        </div>
-      )}
+      {/* Secondary Action: Student Registration */}
+      <button
+        type="button"
+        onClick={onOpenRegister}
+        style={{
+          height: "clamp(44px, 5.6vh, 56px)",
+        }}
+        className="w-full rounded-2xl border border-slate-200 dark:border-white/10 bg-white/50 dark:bg-white/5 hover:bg-white/90 dark:hover:bg-white/10 backdrop-blur-md text-[11px] sm:text-xs font-medium text-[#111936] dark:text-white flex items-center justify-center gap-2 transition-all duration-200 hover:shadow-sm"
+      >
+        <UserPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary-blue dark:text-indigo-400" />
+        <span>
+          New Student?{" "}
+          <strong className="text-primary-blue dark:text-indigo-400 font-semibold">
+            Create an Account
+          </strong>
+        </span>
+      </button>
 
       {/* Card Footer Version */}
       <p className="mt-[clamp(6px,1.2vh,12px)] text-center text-xs text-[#5B6485]/70 dark:text-slate-500 font-medium tracking-wide">

@@ -79,7 +79,6 @@ export default function WardenSecurityLogPage() {
     <div className="space-y-6">
       <PageHeader
         title="Gate Security Surveillance Log"
-        subtitle="Aggregated surveillance log of gate entries, exits, and student movement status"
         actions={
           <Button size="sm" variant="outline" onClick={handleExport} leftIcon={Download}>
             Export Audit CSV

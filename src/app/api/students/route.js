@@ -29,7 +29,7 @@ export async function GET(request) {
       }
     }
 
-    if (dept !== "all") {
+    if (dept !== "all" && dept !== "ALL") {
       whereClauses.push("s.department = ?");
       params.push(dept);
     }
@@ -40,8 +40,19 @@ export async function GET(request) {
     }
 
     if (floor !== "all") {
-      whereClauses.push("s.floor = ?");
-      params.push(floor);
+      const floorUpper = floor.trim().toUpperCase();
+      if (floorUpper === "GF" || floorUpper.includes("GROUND")) {
+        whereClauses.push("(UPPER(COALESCE(s.floor, '')) = 'GF' OR UPPER(COALESCE(s.floor, '')) LIKE '%GROUND%')");
+      } else if (floorUpper === "F2" || floorUpper.includes("2")) {
+        whereClauses.push("(UPPER(COALESCE(s.floor, '')) = 'F2' OR COALESCE(s.floor, '') LIKE '%2%')");
+      } else if (floorUpper === "F3" || floorUpper.includes("3")) {
+        whereClauses.push("(UPPER(COALESCE(s.floor, '')) = 'F3' OR COALESCE(s.floor, '') LIKE '%3%')");
+      } else if (floorUpper === "F4" || floorUpper.includes("4")) {
+        whereClauses.push("(UPPER(COALESCE(s.floor, '')) = 'F4' OR COALESCE(s.floor, '') LIKE '%4%')");
+      } else {
+        whereClauses.push("s.floor = ?");
+        params.push(floor);
+      }
     }
 
     const whereSQL = whereClauses.length ? "WHERE " + whereClauses.join(" AND ") : "";
@@ -67,6 +78,7 @@ export async function GET(request) {
         s.home_address,
         s.blood_group,
         s.photo_url,
+        EXISTS(SELECT 1 FROM student_photos sp WHERE sp.student_id = s.student_id OR sp.user_id = s.id) AS has_photo_blob,
         s.profile_completed,
         s.allocation_status,
         s.created_at,
@@ -94,34 +106,48 @@ export async function GET(request) {
       );
     }
 
-    const data = rows.map((s) => ({
-      id: s.id,
-      studentId: s.student_id || s.id,
-      regNo: s.reg_no || "",
-      regNumber: s.reg_no || "",
-      name: s.name,
-      email: s.email || "",
-      phone: s.student_phone || s.user_phone || "",
-      parentPhone: s.guardian_phone || s.student_phone || "",
-      guardianPhone: s.guardian_phone || "",
-      guardianName: s.guardian_name || "",
-      guardianRelation: s.guardian_relation || "Father",
-      dept: s.department,
-      department: s.department,
-      year: s.year,
-      floor: s.floor || null,
-      room: s.room_number || "—",
-      roomNo: s.room_number || "—",
-      roomNumber: s.room_number || "—",
-      bedNumber: 1,
-      allocationStatus: s.allocation_status || "waiting_for_warden",
-      accountStatus: s.account_status || s.user_status || "APPROVED",
-      status: "In Campus",
-      profileCompleted: Boolean(s.profile_completed),
-      photoUrl: s.photo_url || s.avatar_url || null,
-      avatar: s.photo_url || s.avatar_url || null,
-      createdAt: s.created_at,
-    }));
+    const data = rows.map((s) => {
+      const hasStoredPhoto =
+        Boolean(s.has_photo_blob) ||
+        (Boolean(s.photo_url || s.avatar_url) &&
+          !String(s.photo_url || s.avatar_url).startsWith("/api/student/profile/photo"));
+      const resolvedPhoto = hasStoredPhoto
+        ? (s.photo_url || s.avatar_url || `/api/student/profile/photo?studentId=${encodeURIComponent(s.student_id || s.id)}`)
+        : null;
+
+      return {
+        id: s.id,
+        studentId: s.student_id || s.id,
+        regNo: s.reg_no || "",
+        regNumber: s.reg_no || "",
+        name: s.name,
+        email: s.email || "",
+        phone: s.student_phone || s.user_phone || "",
+        parentPhone: s.guardian_phone || "",
+        guardianPhone: s.guardian_phone || "",
+        guardianName: s.guardian_name || "",
+        guardianRelation: s.guardian_relation || "Father",
+        dept: s.department,
+        department: s.department,
+        programme: s.programme || "B.E.",
+        section: s.section || "A",
+        batch: s.batch || "",
+        year: s.year,
+        floor: s.floor || null,
+        floorLabel: s.floor || "Hostel Floor",
+        room: s.room_number || "—",
+        roomNo: s.room_number || "—",
+        roomNumber: s.room_number || "—",
+        bedNumber: 1,
+        allocationStatus: s.allocation_status || "waiting_for_warden",
+        accountStatus: s.account_status || s.user_status || "APPROVED",
+        status: "In Campus",
+        profileCompleted: Boolean(s.profile_completed),
+        photoUrl: resolvedPhoto,
+        avatar: resolvedPhoto,
+        createdAt: s.created_at,
+      };
+    });
 
     return NextResponse.json({
       ok: true,

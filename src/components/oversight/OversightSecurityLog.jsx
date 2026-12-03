@@ -140,9 +140,6 @@ export function OversightSecurityLog({ role = "correspondent" }) {
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Campus Gate Security Surveillance Log
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Immutable, read-only audit stream of digital QR scans and warden manual gate overrides
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

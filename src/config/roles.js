@@ -86,7 +86,6 @@ export const ROLE_CONFIG = {
       { label: "Dashboard", href: "/hod/dashboard", icon: "LayoutDashboard", permission: PERMISSIONS.PASS_RECOMMEND },
       { label: "Department Students", href: "/hod/students", icon: "Users", permission: PERMISSIONS.STUDENTS_VIEW_DEPT },
       { label: "Pass Requests", href: "/hod/requests", icon: "ClipboardCheck", permission: PERMISSIONS.PASS_RECOMMEND, badgeKey: "pendingRecommendations" },
-      { label: "Analytics", href: "/hod/analytics", icon: "BarChart3", permission: PERMISSIONS.ANALYTICS_DEPT },
       { label: "Profile", href: "/hod/profile", icon: "User", permission: PERMISSIONS.PROFILE_EDIT_OWN },
     ],
   },

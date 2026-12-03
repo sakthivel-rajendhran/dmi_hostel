@@ -30,6 +30,7 @@ import { SoftBackground } from "@/components/ui/SoftBackground.jsx";
 import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
 import { PwaInstallPrompt } from "@/components/common/PwaInstallPrompt.jsx";
+import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
 import { cn } from "@/lib/utils/cn.js";
 
@@ -100,10 +101,32 @@ export function StudentShell({ children }) {
     }
   };
 
-  const handleLogout = () => {
-    logout();
-    router.push("/");
+  const handleLogout = async () => {
+    setIsUserMenuOpen(false);
+    await logout();
   };
+
+  const studentMenuItems = [
+    { label: "My Profile", href: "/student/profile", icon: User },
+    { label: "Outpasses", href: "/student/passes", icon: Ticket },
+  ];
+
+  const renderUserMenu = (isMobile = false) => (
+    <AccountMenuDropdown
+      user={user}
+      displayName={user?.name || "Student"}
+      subtitle={user?.studentId || user?.id || "—"}
+      items={studentMenuItems}
+      onLogout={handleLogout}
+      isOpen={isUserMenuOpen}
+      onOpenChange={setIsUserMenuOpen}
+      showChevron={!isMobile}
+      hideChevronOnMobile={true}
+      avatarClassName={isMobile ? "ring-2 ring-primary/20" : ""}
+      menuId={isMobile ? "student-user-menu-mobile" : "student-user-menu-desktop"}
+      menuLabel="Student profile menu"
+    />
+  );
 
   const pageTitle = getPageTitle(pathname);
 
@@ -264,14 +287,7 @@ export function StudentShell({ children }) {
           <div className="flex items-center gap-1 shrink-0">
             <PwaInstallPrompt variant="pill" />
             <NotificationBell />
-            <Link href="/student/profile" className="ml-1" aria-label="Student Profile">
-              <Avatar
-                name={user?.name || "Student"}
-                size="sm"
-                status="online"
-                className="ring-2 ring-primary/20 cursor-pointer"
-              />
-            </Link>
+            {renderUserMenu(true)}
           </div>
         </header>
 
@@ -289,56 +305,7 @@ export function StudentShell({ children }) {
             <NotificationBell />
 
             {/* User Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="flex items-center gap-2 p-1 rounded-full hover:ring-2 hover:ring-primary/20 transition"
-                aria-label="User menu"
-              >
-                <Avatar name={user?.name || "Student"} size="sm" status="online" />
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
-              </button>
-
-              {isUserMenuOpen && (
-                <div
-                  className="absolute right-0 mt-2 w-52 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-2 z-50 animate-scale-in"
-                  onClick={() => setIsUserMenuOpen(false)}
-                >
-                  <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 mb-1">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {user?.name || "Rahul Kumar"}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
-                      {user?.studentId || user?.id || "—"}
-                    </p>
-                  </div>
-
-                  <Link
-                    href="/student/profile"
-                    className="flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                  >
-                    <User className="w-4 h-4 text-slate-400" />
-                    <span>My Profile</span>
-                  </Link>
-
-                  <Link
-                    href="/student/passes"
-                    className="flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                  >
-                    <Ticket className="w-4 h-4 text-slate-400" />
-                    <span>Outpasses</span>
-                  </Link>
-
-                  <button
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-danger rounded-xl hover:bg-danger/10 transition mt-1 border-t border-slate-100 dark:border-slate-800 pt-2"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            {renderUserMenu(false)}
           </div>
         </header>
 

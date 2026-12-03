@@ -467,7 +467,6 @@ export default function StudentApplyPage() {
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               Apply for Outpass
             </h2>
-            <span className="text-xs text-slate-500">Resident Gate Permission</span>
           </div>
         </div>
 
@@ -503,8 +502,8 @@ export default function StudentApplyPage() {
     );
   }
 
-  // PROFILE COMPLETENESS GATE (BLOCKING STATE)
-  if (completeness && !completeness.complete && completeness.percentage < 100) {
+  // PROFILE COMPLETENESS GATE (BLOCKING STATE WHEN < 80%)
+  if (completeness && completeness.percentage < 80) {
     return (
       <div className="py-6 space-y-4">
         <div className="flex items-center gap-2 mb-2">
@@ -518,7 +517,6 @@ export default function StudentApplyPage() {
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               Apply for Outpass
             </h2>
-            <span className="text-xs text-slate-500">Resident Gate Permission</span>
           </div>
         </div>
 
@@ -532,10 +530,10 @@ export default function StudentApplyPage() {
               Action Required
             </span>
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white mt-1">
-              Complete Your Profile to Apply
+              Profile Completion Required (80% Minimum)
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-sm mx-auto">
-              Hostel security regulations require all residents to complete personal and guardian profile details before an outpass can be authorized.
+              Complete at least 80% of your profile to apply for a Gate Pass.
             </p>
           </div>
 
@@ -589,16 +587,16 @@ export default function StudentApplyPage() {
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               {urlEditPassId ? "Edit Outpass Application" : "Apply for Outpass"}
             </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              {urlEditPassId
-                ? `Editing Pass #${editingPass?.passNumber || editingPass?.id || urlEditPassId} — resubmits for Warden clearance`
-                : "Submit request for advisor & warden clearance"}
-            </span>
+            {urlEditPassId && (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Editing Pass #{editingPass?.passNumber || editingPass?.id || urlEditPassId}
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Auto-Populated Non-Editable Student ID / Reg No Card */}
+      {/* Auto-Populated Student ID / Reg No Card */}
       <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-xs">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-primary dark:text-indigo-400 flex items-center justify-center font-bold">
@@ -613,9 +611,6 @@ export default function StudentApplyPage() {
             </span>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-          <ShieldAlert className="w-3 h-3 text-slate-400" /> Non-editable
-        </span>
       </div>
 
       {/* COMPACT OVERDUE BLOCKING BANNER */}
@@ -1060,16 +1055,11 @@ export default function StudentApplyPage() {
                 </div>
               </div>
 
-              {/* Student Number (Strictly Non-Editable, Auto-Populated from Profile) */}
+              {/* Student Number (Auto-Populated from Profile) */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Student Number
-                  </label>
-                  <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3 text-slate-400" /> Read-only from profile
-                  </span>
-                </div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Student Number
+                </label>
                 <div className="relative">
                   <span className="absolute left-3.5 top-2.5 text-xs font-semibold text-slate-400">
                     +91
@@ -1137,27 +1127,6 @@ export default function StudentApplyPage() {
                       </span>
                     </div>
                   )}
-                </div>
-
-                {/* Rule Checklist */}
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/60 space-y-2 text-xs">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Hostel Guidelines
-                  </span>
-                  <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>Curfew: Return by {WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00"} (9:00 PM)</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>Home Pass: Staff recommendation &amp; Warden approval</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>Gate QR scan required on exit and return</span>
-                    </div>
-                  </div>
                 </div>
 
                 {/* In-Flow Submit Button for Desktop */}
@@ -1251,10 +1220,6 @@ export default function StudentApplyPage() {
               </div>
             )}
           </div>
-
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
-            By submitting, you affirm adherence to DMI College hostel curfew regulations.
-          </p>
 
           <div className="grid grid-cols-2 gap-2 pt-2">
             <Button

@@ -667,8 +667,8 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
               guardianName: bp.parentName || bp.parent_name || bp.guardianName || bp.guardian_name || "",
               guardianRelation: bp.parentRelation || bp.parent_relation || bp.guardianRelation || bp.guardian_relation || "",
               studentPhone: bp.student_phone || bp.studentPhone || "",
-              photoUrl: bp.photoUrl || bp.studentPhoto || bp.photo_url || (bp.student_id ? `/api/student/profile/photo?studentId=${encodeURIComponent(bp.student_id)}` : null),
-              studentPhoto: bp.photoUrl || bp.studentPhoto || bp.photo_url || (bp.student_id ? `/api/student/profile/photo?studentId=${encodeURIComponent(bp.student_id)}` : null),
+              photoUrl: bp.photoUrl || bp.studentPhoto || bp.photo_url || null,
+              studentPhoto: bp.photoUrl || bp.studentPhoto || bp.photo_url || null,
               regNo: bp.reg_no || bp.regNo || "",
               staffApprovalStatus: bp.staff_approval_status || bp.staffApprovalStatus,
               staffRemarks: bp.staff_remarks || bp.staffRemarks,
@@ -702,6 +702,8 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
                   (p.staffApprovalStatus === "APPROVED" || p.staff_approval_status === "APPROVED") &&
                   p.hodApprovalStatus !== "APPROVED" &&
                   p.hod_approval_status !== "APPROVED" &&
+                  p.hodApprovalStatus !== "REJECTED" &&
+                  p.hod_approval_status !== "REJECTED" &&
                   (p.status || "").toLowerCase() !== "rejected"
               );
             } else {
@@ -709,7 +711,9 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
                 (p) =>
                   (p.status || "").toLowerCase() === "pending" &&
                   p.staffApprovalStatus !== "APPROVED" &&
-                  p.staff_approval_status !== "APPROVED"
+                  p.staff_approval_status !== "APPROVED" &&
+                  p.staffApprovalStatus !== "REJECTED" &&
+                  p.staff_approval_status !== "REJECTED"
               );
             }
           } else if (tab === "recommended_by_me") {
@@ -718,6 +722,8 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
                 (p) =>
                   p.hodApprovalStatus === "APPROVED" ||
                   p.hod_approval_status === "APPROVED" ||
+                  p.hodApprovalStatus === "REJECTED" ||
+                  p.hod_approval_status === "REJECTED" ||
                   (p.recommendations || []).some((r) => r.byId === user.id)
               );
             } else {
@@ -725,6 +731,8 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
                 (p) =>
                   p.staffApprovalStatus === "APPROVED" ||
                   p.staff_approval_status === "APPROVED" ||
+                  p.staffApprovalStatus === "REJECTED" ||
+                  p.staff_approval_status === "REJECTED" ||
                   (p.recommendations || []).some((r) => r.byId === user.id)
               );
             }
@@ -737,6 +745,9 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
               (p) =>
                 (p.studentName && p.studentName.toLowerCase().includes(sq)) ||
                 (p.studentId && p.studentId.toLowerCase().includes(sq)) ||
+                (p.regNo && p.regNo.toLowerCase().includes(sq)) ||
+                (p.room && String(p.room).toLowerCase().includes(sq)) ||
+                (p.roomNo && String(p.roomNo).toLowerCase().includes(sq)) ||
                 (p.passNumber && p.passNumber.toLowerCase().includes(sq)) ||
                 (p.destination && p.destination.toLowerCase().includes(sq)) ||
                 (p.reason && p.reason.toLowerCase().includes(sq))
@@ -750,7 +761,15 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
 
           // Floor filter
           if (filters.floor && filters.floor !== "all") {
-            filtered = filtered.filter((p) => p.floor === filters.floor);
+            const targetFloor = String(filters.floor).trim().toUpperCase();
+            filtered = filtered.filter((p) => {
+              const pf = String(p.floor || "").trim().toUpperCase();
+              if (targetFloor === "GF" || targetFloor.includes("GROUND")) return pf === "GF" || pf.includes("GROUND");
+              if (targetFloor === "F2" || targetFloor.includes("2")) return pf === "F2" || pf.includes("2");
+              if (targetFloor === "F3" || targetFloor.includes("3")) return pf === "F3" || pf.includes("3");
+              if (targetFloor === "F4" || targetFloor.includes("4")) return pf === "F4" || pf.includes("4");
+              return pf === targetFloor;
+            });
           }
 
           // Emergency filter
@@ -955,21 +974,60 @@ export async function getRecommendationStats() {
   await simulateLatency(100, 200);
   const user = getActiveStaffOrHod();
   const dept = user.dept || user.department || "CSE";
+  const isHod = user.role === ROLES.HOD || user.role === "hod";
+  const assignedYears = Array.isArray(user.assignedYears) ? user.assignedYears : [];
 
   if (typeof window !== "undefined") {
     try {
-      const q = new URLSearchParams({ role: "staff", department: dept });
+      const q = new URLSearchParams({ role: isHod ? "hod" : "staff", department: dept });
       const res = await fetch(`/api/outpass/list?${q.toString()}`);
       if (res.ok) {
         const json = await res.json();
         if (json.ok && Array.isArray(json.data)) {
-          const deptPasses = json.data;
-          const awaiting = deptPasses.filter(
-            (p) => (p.status || "").toLowerCase() === "pending"
-          ).length;
-          const recommendedByMe = deptPasses.filter(
-            (p) => (p.status || "").toLowerCase() === "recommended"
-          ).length;
+          const deptPasses = json.data.filter((p) => {
+            const passDept = p.department || p.dept || "";
+            if (dept && dept !== "ALL" && passDept && passDept.toLowerCase() !== dept.toLowerCase()) return false;
+            if (assignedYears.length > 0) {
+              return assignedYears.includes(Number(p.year));
+            }
+            return true;
+          });
+
+          const awaiting = isHod
+            ? deptPasses.filter(
+                (p) =>
+                  (p.staffApprovalStatus === "APPROVED" || p.staff_approval_status === "APPROVED") &&
+                  p.hodApprovalStatus !== "APPROVED" &&
+                  p.hod_approval_status !== "APPROVED" &&
+                  p.hodApprovalStatus !== "REJECTED" &&
+                  p.hod_approval_status !== "REJECTED" &&
+                  (p.status || "").toLowerCase() !== "rejected"
+              ).length
+            : deptPasses.filter(
+                (p) =>
+                  (p.status || "").toLowerCase() === "pending" &&
+                  p.staffApprovalStatus !== "APPROVED" &&
+                  p.staff_approval_status !== "APPROVED" &&
+                  p.staffApprovalStatus !== "REJECTED" &&
+                  p.staff_approval_status !== "REJECTED"
+              ).length;
+
+          const recommendedByMe = isHod
+            ? deptPasses.filter(
+                (p) =>
+                  p.hodApprovalStatus === "APPROVED" ||
+                  p.hod_approval_status === "APPROVED" ||
+                  p.hodApprovalStatus === "REJECTED" ||
+                  p.hod_approval_status === "REJECTED"
+              ).length
+            : deptPasses.filter(
+                (p) =>
+                  p.staffApprovalStatus === "APPROVED" ||
+                  p.staff_approval_status === "APPROVED" ||
+                  p.staffApprovalStatus === "REJECTED" ||
+                  p.staff_approval_status === "REJECTED"
+              ).length;
+
           const emergencyCount = deptPasses.filter(
             (p) => Boolean(p.emergency) && (p.status || "").toLowerCase() === "pending"
           ).length;

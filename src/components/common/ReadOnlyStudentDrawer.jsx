@@ -17,7 +17,6 @@ import {
   Activity,
   Bed,
   CheckCircle2,
-  Lock,
 } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
@@ -82,13 +81,7 @@ export function ReadOnlyStudentDrawer({
           Student record not found.
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Read-Only Disciplinary & Management Banner */}
-          <div className="flex items-center gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-medium">
-            <Lock className="w-4 h-4 text-amber-600 flex-none" />
-            <span>Student details and disciplinary actions are managed exclusively by the Chief Warden.</span>
-          </div>
-
+        <div className="space-y-4">
           {/* Student Header Card */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex items-start gap-4">
             <Avatar
@@ -261,9 +254,6 @@ export function ReadOnlyStudentDrawer({
           {/* TAB 3: ACTIVITY */}
           {activeTab === "activity" && (
             <div className="space-y-3">
-              <p className="text-xs text-text-muted dark:text-slate-400">
-                Gate scanner transactions and movement history.
-              </p>
               {(student.passes || []).filter((p) => p.actualExitTime).length === 0 ? (
                 <p className="text-center py-6 text-xs text-text-muted dark:text-slate-400">
                   No gate scanner movements recorded for this student.
@@ -298,13 +288,10 @@ export function ReadOnlyStudentDrawer({
           {/* TAB 4: LETTERS */}
           {activeTab === "letters" && policy?.studentLetters?.enabled && (
             <div className="space-y-3 text-xs">
-              <p className="text-text-muted dark:text-slate-400">
-                Special permission letters submitted by this student.
-              </p>
               <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800">
                 <span className="font-semibold text-text-dark dark:text-white block">Special Letter Clearance</span>
                 <span className="text-[11px] text-text-muted dark:text-slate-400">
-                  Reviewed under institutional approver mode ({policy.studentLetters.approverMode}).
+                  Approver mode: {policy.studentLetters.approverMode}
                 </span>
               </div>
             </div>

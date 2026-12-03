@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { sendPushToAllStudents, sendPushToUser } from "@/lib/server/webPush.js";
 
 export async function GET(request) {
   try {
@@ -76,6 +77,24 @@ export async function POST(request) {
        VALUES (?, ?, ?, ?, ?, 0, ?, NOW())`,
       [id, userId, title, message, type, passId]
     );
+
+    if (userId === "all") {
+      await sendPushToAllStudents({
+        title,
+        body: message,
+        type,
+        passId,
+        url: "/student/notifications",
+      });
+    } else {
+      await sendPushToUser(userId, {
+        title,
+        body: message,
+        type,
+        passId,
+        url: passId ? `/student/passes/${passId}` : "/student/notifications",
+      });
+    }
 
     return NextResponse.json({
       ok: true,

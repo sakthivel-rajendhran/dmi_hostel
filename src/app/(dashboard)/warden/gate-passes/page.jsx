@@ -213,9 +213,6 @@ export default function WardenGatePassesPage() {
           <h1 className="text-lg sm:text-xl font-extrabold text-[#111936] dark:text-white tracking-tight break-words">
             Gate Movement &amp; Surveillance Directory
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400 max-w-2xl leading-relaxed">
-            Real-time gate checkout, active campus departures, and return monitoring backed by MySQL
-          </p>
         </div>
         <div className="flex-shrink-0 w-full sm:w-auto">
           <Button

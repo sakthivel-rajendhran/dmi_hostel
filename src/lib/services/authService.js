@@ -19,23 +19,30 @@ let memorySession = null;
  * @param {string} credentials.password
  * @returns {Promise<{ ok: boolean, data?: object, code?: string, message?: string }>}
  */
-export async function login({ role, identifier, password }) {
+export async function login({ identifier, password, rememberMe = true }) {
   await simulateLatency(150, 300);
 
   const cleanId = (identifier || "").trim().toLowerCase();
   const cleanPass = (password || "").trim();
 
-  // 1. Authenticate against MySQL Database
+  // Authenticate against MySQL Database (role is resolved exclusively server-side)
   if (typeof window !== "undefined") {
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: cleanId, password: cleanPass, role }),
+        body: JSON.stringify({ identifier: cleanId, password: cleanPass, rememberMe }),
       });
       const json = await res.json();
       if (res.ok && json.ok && json.data) {
-        localStorage.setItem(SESSION_KEY, JSON.stringify(json.data));
+        const serialized = JSON.stringify(json.data);
+        localStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
+        if (rememberMe !== false) {
+          localStorage.setItem(SESSION_KEY, serialized);
+        } else {
+          sessionStorage.setItem(SESSION_KEY, serialized);
+        }
         return successResponse(json.data);
       }
       return errorResponse(json.code || "AUTH_FAILED", json.message || "Invalid credentials.");
@@ -45,64 +52,7 @@ export async function login({ role, identifier, password }) {
     }
   }
 
-  const users = getPersistentMock(STORAGE_KEYS.USERS, MOCK_USERS);
-  const foundUser = users.find(
-    (u) =>
-      (u.email && u.email.toLowerCase() === cleanId) ||
-      (u.studentId && u.studentId.toLowerCase() === cleanId) ||
-      (u.gmail && u.gmail.toLowerCase() === cleanId) ||
-      (u.id && u.id.toLowerCase() === cleanId)
-  );
-
-  if (foundUser) {
-    if (foundUser.isDeleted) {
-      return errorResponse("NOT_FOUND", "Account has been deactivated.");
-    }
-
-    if (foundUser.status === "Disabled" || foundUser.disabled) {
-      return errorResponse(
-        "ACCOUNT_DISABLED",
-        `This account has been disabled by the Chief Warden. Reason: ${foundUser.disabledReason || "Administrative hold"}`
-      );
-    }
-
-    // Check against configured default password, temporary password, or mock password
-    const isDefault = cleanPass === WORKFLOW_CONFIG.defaultPassword;
-    const isMockValid = cleanPass === "student123" || cleanPass === "admin123" || cleanPass === "pass123" || cleanPass === "Staff@123";
-    const isTempValid = foundUser.tempPassword && cleanPass === foundUser.tempPassword;
-    const isUserPassValid = foundUser.password && cleanPass === foundUser.password;
-
-    if (isDefault || isMockValid || isTempValid || isUserPassValid) {
-      const session = {
-        user: foundUser,
-        role: foundUser.role,
-        mustChangePassword: Boolean(foundUser.mustChangePassword),
-        token: `mock-jwt-token-${foundUser.id}-${Date.now()}`,
-        loginTime: new Date().toISOString(),
-      };
-      if (typeof window !== "undefined") {
-        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      }
-      return successResponse(session);
-    }
-  }
-
-  // In strict security mode, non-existent student accounts are rejected
-  if (role === "student") {
-    return errorResponse("AUTH_FAILED", "Account not found or not approved.");
-  }
-
-  const wardenUser = users.find((u) => u.role === "warden") || MOCK_USERS[1];
-  const session = {
-    user: wardenUser,
-    role: "warden",
-    token: `mock-jwt-warden-${Date.now()}`,
-    loginTime: new Date().toISOString(),
-  };
-  if (typeof window !== "undefined") {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  }
-  return successResponse(session);
+  return errorResponse("AUTH_FAILED", "Invalid Email / Login ID or password.");
 }
 
 /**
@@ -167,7 +117,7 @@ export async function changePassword(currentPassword, newPassword, confirmPasswo
 export function getCurrentSession() {
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(SESSION_KEY);
+      const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) {
       // fallback to memorySession
@@ -210,6 +160,8 @@ export async function logout() {
   memorySession = null;
   if (typeof window !== "undefined") {
     localStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+    document.cookie = "dmi_session=; path=/; max-age=0; SameSite=Lax";
   }
   return successResponse({ loggedOut: true });
 }

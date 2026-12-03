@@ -173,10 +173,7 @@ export function DepartmentProfile({ role = "staff" }) {
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Top Page Header */}
-      <PageHeader
-        title="Account Profile"
-        subtitle="Institutional identity, department assignment, and verified profile credentials"
-      />
+      <PageHeader title="Account Profile" />
 
       {/* ── 1. Text-Based Profile Identity Card ── */}
       <Card className="p-5 sm:p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs">
@@ -243,9 +240,6 @@ export function DepartmentProfile({ role = "staff" }) {
               <User className={cn("w-4 h-4", accentTheme.iconColor)} />
               <span>Profile Information</span>
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Verified institutional details stored directly in MySQL
-            </p>
           </div>
 
           {!isLoading && (

@@ -159,9 +159,6 @@ export function StudentLettersReview({ role = "correspondent" }) {
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Special Student Permission Letters
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Formal leave endorsements for extended absence &gt; 7 days, surgeries, and competitive duties
-          </p>
         </div>
       </div>
 
@@ -259,9 +256,6 @@ export function StudentLettersReview({ role = "correspondent" }) {
             <Card className="p-12 text-center space-y-2 text-text-muted dark:text-slate-400">
               <FileCheck className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
               <h3 className="font-semibold text-sm text-text-dark dark:text-white">Select a letter to review</h3>
-              <p className="text-xs">
-                Inspect attached documents, evaluate student risk context, and record your institutional endorsement.
-              </p>
             </Card>
           ) : (
             <Card className="p-6 space-y-5">

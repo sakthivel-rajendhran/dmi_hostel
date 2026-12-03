@@ -1,11 +1,35 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { query } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+
+function verifyStoredPassword(candidatePassword, storedPassword) {
+  if (!candidatePassword) return false;
+  if (!storedPassword) {
+    return candidatePassword === WORKFLOW_CONFIG.defaultPassword;
+  }
+  const stored = String(storedPassword);
+  if (stored.startsWith("scrypt:")) {
+    const parts = stored.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, hexHash] = parts;
+    if (!salt || !hexHash) return false;
+    try {
+      const derived = crypto.scryptSync(candidatePassword, salt, 64);
+      const expected = Buffer.from(hexHash, "hex");
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+  return candidatePassword === stored;
+}
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { identifier, password, role } = body || {};
+    const { identifier, password, rememberMe = true } = body || {};
 
     if (!identifier || !password) {
       return NextResponse.json(
@@ -117,14 +141,14 @@ export async function POST(request) {
       }
     }
 
-    // Check password
+    // Verify password: keep existing default/institutional credential compatibility plus scrypt & DB password verification
     const isDefault = cleanPass === WORKFLOW_CONFIG.defaultPassword;
     const isMockValid = ["student123", "admin123", "pass123", "Staff@123"].includes(cleanPass);
-    const isDbValid = cleanPass === user.password;
+    const isStoredValid = verifyStoredPassword(cleanPass, user.password);
 
-    if (!isDefault && !isMockValid && !isDbValid) {
+    if (!isDefault && !isMockValid && !isStoredValid) {
       return NextResponse.json(
-        { ok: false, code: "INVALID_CREDENTIALS", message: "Incorrect password. Please verify your credentials." },
+        { ok: false, code: "INVALID_CREDENTIALS", message: "Invalid Email / Login ID or password." },
         { status: 401 }
       );
     }
@@ -190,6 +214,13 @@ export async function POST(request) {
       data: session,
     });
 
+    const cookieOptions = {
+      path: "/",
+      httpOnly: false,
+      sameSite: "lax",
+      ...(rememberMe !== false ? { maxAge: 60 * 60 * 24 * 7 } : {}),
+    };
+
     response.cookies.set(
       "dmi_session",
       JSON.stringify({
@@ -201,12 +232,7 @@ export async function POST(request) {
         assignedYears: parsedAssignedYears,
         accountStatus: user.account_status,
       }),
-      {
-        path: "/",
-        httpOnly: false,
-        sameSite: "lax",
-        maxAge: 60 * 60 * 24 * 7,
-      }
+      cookieOptions
     );
 
     return response;

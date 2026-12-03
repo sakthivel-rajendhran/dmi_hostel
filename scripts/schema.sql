@@ -202,3 +202,23 @@ CREATE TABLE IF NOT EXISTS gate_tokens (
   INDEX idx_gate_active (gate_id, status, expires_at),
   INDEX idx_expires_at (expires_at)
 ) ENGINE=InnoDB;
+
+-- 14. Web Push Notification Subscriptions (Supports multiple devices per user)
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  student_id VARCHAR(64) NULL,
+  role VARCHAR(32) NOT NULL DEFAULT 'student',
+  endpoint TEXT NOT NULL,
+  endpoint_hash CHAR(64) NOT NULL,
+  p256dh VARCHAR(255) NOT NULL,
+  auth VARCHAR(255) NOT NULL,
+  user_agent VARCHAR(255) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  last_notified_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_push_endpoint_hash (endpoint_hash),
+  INDEX idx_push_user_id (user_id),
+  INDEX idx_push_student_id (student_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

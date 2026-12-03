@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
-import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
+import { calculateProfileCompletion, parseAcademicYear } from "@/lib/utils/profileCompletion.js";
 
 /**
  * Helper to format student profile database record into API response format
@@ -34,7 +34,7 @@ function formatStudentProfile(s) {
     guardianPhone: s.guardian_phone || "",
     guardianRelation: s.guardian_relation || "Father",
     address: s.home_address || "",
-    bloodGroup: s.blood_group || "O+ve",
+    bloodGroup: s.blood_group || "",
     dob: s.dob || "",
     photo: s.photo_url || s.avatar_url || null,
     photoUrl: s.photo_url || s.avatar_url || null,
@@ -113,13 +113,13 @@ export async function GET(request) {
 
     const data = formatStudentProfile(s);
 
-    // Sync profile_completed flag in database if needed
-    if (Boolean(s.profile_completed) !== data.completion.is100Percent) {
+    // Sync profile_completed flag in database if needed (80% threshold)
+    if (Boolean(s.profile_completed) !== data.completion.meets80Threshold) {
       await query(
         "UPDATE students SET profile_completed = ? WHERE id = ? OR student_id = ?",
-        [data.completion.is100Percent ? 1 : 0, s.id, s.student_id]
+        [data.completion.meets80Threshold ? 1 : 0, s.id, s.student_id]
       ).catch(() => {});
-      data.profileCompleted = data.completion.is100Percent;
+      data.profileCompleted = data.completion.meets80Threshold;
     }
 
     return NextResponse.json({ ok: true, data });
@@ -166,7 +166,8 @@ export async function PUT(request) {
     // Verify student exists and account is approved
     const checkRows = await query(
       `SELECT
-         s.id, s.student_id,
+         s.id, s.student_id, s.department, s.year as existing_year,
+         s.phone as existing_phone, s.guardian_phone as existing_guardian_phone,
          COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
          u.status
        FROM students s
@@ -208,6 +209,75 @@ export async function PUT(request) {
       }
     }
 
+    // Validate Academic Year if provided (1st Year - 4th Year, preserving historical outpass assignments)
+    let validatedYear = undefined;
+    if (body.year !== undefined && body.year !== null && body.year !== "") {
+      const parsedYear = parseAcademicYear(body.year);
+      if (!parsedYear || ![1, 2, 3, 4].includes(parsedYear)) {
+        return NextResponse.json(
+          { ok: false, code: "INVALID_YEAR", message: "Unsupported academic year. Please choose 1st Year through 4th Year." },
+          { status: 400 }
+        );
+      }
+      if (!matchedStudent.department || String(matchedStudent.department).trim().length === 0) {
+        return NextResponse.json(
+          { ok: false, code: "INVALID_ACADEMIC_RECORD", message: "Department record missing; cannot update academic year." },
+          { status: 400 }
+        );
+      }
+      validatedYear = parsedYear;
+    }
+
+    // Validate mobile numbers if provided
+    const normalizeTenDigit = (val) => {
+      if (val === undefined || val === null) return "";
+      const trimmed = String(val).trim();
+      return trimmed;
+    };
+
+    const incomingPhone = body.phone !== undefined ? normalizeTenDigit(body.phone) : undefined;
+    const incomingGuardianPhone = body.guardianPhone !== undefined ? normalizeTenDigit(body.guardianPhone) : undefined;
+    const incomingFatherPhone = body.fatherPhone !== undefined ? normalizeTenDigit(body.fatherPhone) : undefined;
+    const incomingMotherPhone = body.motherPhone !== undefined ? normalizeTenDigit(body.motherPhone) : undefined;
+
+    if (incomingPhone !== undefined && incomingPhone !== "" && !/^[6-9]\d{9}$/.test(incomingPhone)) {
+      return NextResponse.json(
+        { ok: false, code: "INVALID_PHONE", message: "Enter a valid 10-digit Indian mobile number." },
+        { status: 400 }
+      );
+    }
+    if (incomingGuardianPhone !== undefined && incomingGuardianPhone !== "" && !/^[6-9]\d{9}$/.test(incomingGuardianPhone)) {
+      return NextResponse.json(
+        { ok: false, code: "INVALID_GUARDIAN_PHONE", message: "Enter a valid 10-digit Indian Parent / Guardian mobile number." },
+        { status: 400 }
+      );
+    }
+    if (incomingFatherPhone !== undefined && incomingFatherPhone !== "" && !/^[6-9]\d{9}$/.test(incomingFatherPhone)) {
+      return NextResponse.json(
+        { ok: false, code: "INVALID_FATHER_PHONE", message: "Enter a valid 10-digit Indian father mobile number." },
+        { status: 400 }
+      );
+    }
+    if (incomingMotherPhone !== undefined && incomingMotherPhone !== "" && !/^[6-9]\d{9}$/.test(incomingMotherPhone)) {
+      return NextResponse.json(
+        { ok: false, code: "INVALID_MOTHER_PHONE", message: "Enter a valid 10-digit Indian mother mobile number." },
+        { status: 400 }
+      );
+    }
+
+    const effectiveStudentPhone = incomingPhone !== undefined ? incomingPhone : normalizeTenDigit(matchedStudent.existing_phone);
+    const effectiveGuardianPhone = incomingGuardianPhone !== undefined ? incomingGuardianPhone : normalizeTenDigit(matchedStudent.existing_guardian_phone);
+    if (effectiveStudentPhone && effectiveGuardianPhone && effectiveStudentPhone === effectiveGuardianPhone) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "GUARDIAN_PHONE_SAME_AS_STUDENT",
+          message: "Parent / Guardian mobile number cannot be the same as the student's mobile number.",
+        },
+        { status: 400 }
+      );
+    }
+
     // Dynamic field building: Only update fields that were explicitly passed in the request body
     // This guarantees independent section saves (e.g. updating Parent details preserves Guardian and Student info).
     const studentUpdates = [];
@@ -230,6 +300,11 @@ export async function PUT(request) {
       photoUrl: "photo_url",
       photo: "photo_url",
     };
+
+    if (validatedYear !== undefined) {
+      studentUpdates.push("year = ?");
+      studentParams.push(validatedYear);
+    }
 
     for (const [prop, col] of Object.entries(fieldMap)) {
       if (body[prop] !== undefined) {
@@ -299,13 +374,13 @@ export async function PUT(request) {
     const refreshed = refreshedRows[0];
     const formatted = formatStudentProfile(refreshed);
 
-    // Update profile_completed in database
+    // Update profile_completed in database (80% threshold)
     await query(
       "UPDATE students SET profile_completed = ? WHERE id = ? OR student_id = ?",
-      [formatted.completion.is100Percent ? 1 : 0, matchedStudent.id, matchedStudent.student_id]
+      [formatted.completion.meets80Threshold ? 1 : 0, matchedStudent.id, matchedStudent.student_id]
     ).catch(() => {});
 
-    formatted.profileCompleted = formatted.completion.is100Percent;
+    formatted.profileCompleted = formatted.completion.meets80Threshold;
 
     return NextResponse.json({
       ok: true,

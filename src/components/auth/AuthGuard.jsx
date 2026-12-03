@@ -38,6 +38,7 @@ export function AuthGuard({ allowedRoles = [], children }) {
       if (accStatus && accStatus !== "APPROVED") {
         if (typeof window !== "undefined") {
           localStorage.removeItem("dmi_auth_session_v2");
+          sessionStorage.removeItem("dmi_auth_session_v2");
         }
         router.replace("/");
         return;
@@ -58,6 +59,7 @@ export function AuthGuard({ allowedRoles = [], children }) {
             if (res.status === 403 || res.status === 401) {
               if (typeof window !== "undefined") {
                 localStorage.removeItem("dmi_auth_session_v2");
+                sessionStorage.removeItem("dmi_auth_session_v2");
               }
               router.replace("/");
             }

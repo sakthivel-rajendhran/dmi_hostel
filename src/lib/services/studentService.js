@@ -185,19 +185,25 @@ export async function getProfileCompleteness(studentId) {
   if (!res.ok) {
     return successResponse({
       complete: false,
+      meets80Threshold: false,
+      is100Percent: false,
+      threshold: 80,
       percentage: 0,
       filledCount: 0,
-      totalRequired: 14,
+      totalRequired: 12,
       missingFields: ["Profile Record"],
       missingFieldKeys: ["all"],
     });
   }
 
   const s = res.data;
-  const stats = calculateProfileCompletion(s);
+  const stats = s.completion || calculateProfileCompletion(s);
 
   return successResponse({
-    complete: stats.is100Percent,
+    complete: stats.meets80Threshold ?? stats.percentage >= 80,
+    meets80Threshold: stats.meets80Threshold ?? stats.percentage >= 80,
+    is100Percent: Boolean(stats.is100Percent),
+    threshold: stats.threshold || 80,
     percentage: stats.percentage,
     filledCount: stats.filledCount,
     totalRequired: stats.totalRequired,
@@ -584,6 +590,17 @@ function getActiveStaffOrHod() {
   return MOCK_USERS.find((u) => u.role === ROLES.STAFF) || MOCK_USERS[3];
 }
 
+function matchesFloorFilter(rawFloor, filterFloor) {
+  if (!filterFloor || filterFloor === "all") return true;
+  const f = String(rawFloor || "").trim().toUpperCase();
+  const target = String(filterFloor).trim().toUpperCase();
+  if (target === "GF" || target.includes("GROUND")) return f === "GF" || f.includes("GROUND");
+  if (target === "F2" || target.includes("2")) return f === "F2" || f.includes("2");
+  if (target === "F3" || target.includes("3")) return f === "F3" || f.includes("3");
+  if (target === "F4" || target.includes("4")) return f === "F4" || f.includes("4");
+  return f === target;
+}
+
 /**
  * List students scoped to active staff/hod department and assigned years
  */
@@ -591,48 +608,70 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
   await simulateLatency(150, 300);
   const user = getActiveStaffOrHod();
   const dept = user.dept || user.department || "CSE";
-  const isStaff = user.role === ROLES.STAFF;
+  const deptQuery = dept === "ALL" ? "all" : dept;
+  const isStaff = user.role === ROLES.STAFF || user.role === "staff";
+  const isHod = user.role === ROLES.HOD || user.role === "hod";
   const assignedYears = Array.isArray(user.assignedYears) ? user.assignedYears : [];
 
-  let students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
+  let students = [];
+  let passes = [];
+
   if (typeof window !== "undefined") {
     try {
-      const res = await fetch(`/api/students?department=${encodeURIComponent(dept)}&status=accepted`);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.ok && Array.isArray(json.data) && json.data.length > 0) {
+      const [stuRes, passRes] = await Promise.all([
+        fetch(`/api/students?department=${encodeURIComponent(deptQuery)}&status=accepted`),
+        fetch(
+          `/api/outpass/list?role=${isHod ? "hod" : "staff"}&department=${encodeURIComponent(deptQuery)}&includeAllTypes=1`
+        ),
+      ]);
+
+      if (stuRes.ok) {
+        const json = await stuRes.json();
+        if (json.ok && Array.isArray(json.data)) {
           students = json.data;
         }
       }
+
+      if (passRes.ok) {
+        const json = await passRes.json();
+        if (json.ok && Array.isArray(json.data)) {
+          passes = json.data;
+        }
+      }
     } catch (e) {
-      console.warn("Could not fetch department students from MySQL:", e);
+      console.warn("Could not fetch department students/passes from MySQL:", e);
     }
   }
-  const passes = getPersistentMock(STORAGE_KEYS.PASSES, MOCK_PASSES);
 
   // Department & Year scope
-  let deptStudents = students.filter((s) => {
+  const deptStudents = students.filter((s) => {
     const sDept = s.department || s.dept || "";
-    if (sDept !== dept) return false;
+    if (dept !== "ALL" && sDept.toUpperCase() !== dept.toUpperCase()) return false;
     if (isStaff && assignedYears.length > 0) {
       return assignedYears.includes(Number(s.year));
     }
     return true;
   });
 
-  // Calculate current month date bounds for home pass counts
+  // Current month bounds for monthly Home Pass applications count
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth();
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000);
 
-  // Enrich each student with campusStatus, homePassesUsed, lateReturnsCount
+  // Enrich each student from real MySQL outpass records
   const enriched = deptStudents.map((s) => {
-    const studentPasses = passes.filter((p) => p.studentId === s.id || p.studentId === s.studentId);
-    
-    // Check active status
-    const overduePass = studentPasses.find((p) => p.status === PASS_STATUSES.OVERDUE);
-    const outPass = studentPasses.find((p) => p.status === PASS_STATUSES.OUT);
+    const studentPasses = passes.filter(
+      (p) =>
+        p.studentId === s.id ||
+        p.studentId === s.studentId ||
+        p.student_id === s.id ||
+        p.student_id === s.studentId
+    );
+
+    // Current Campus Presence (across both Local Pass and Home Pass)
+    const overduePass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
+    const outPass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OUT);
 
     let campusStatus = "in_campus";
     let activePass = null;
@@ -644,34 +683,51 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
       activePass = outPass;
     }
 
-    // Home passes used this month
-    const homePassesThisMonth = studentPasses.filter((p) => {
-      if ((p.type || "").toLowerCase() !== "home pass") return false;
-      const passDate = new Date(p.appliedAt || p.departureTime || p.fromTime || 0);
-      return (
-        passDate.getFullYear() === currentYear &&
-        passDate.getMonth() === currentMonth &&
-        ["approved", "gate_pass_issued", "out", "returned", "overdue"].includes(p.status)
-      );
-    }).length;
+    // Home Pass records (unlimited policy — no quota)
+    const homePasses = studentPasses.filter((p) => (p.type || "").toLowerCase().includes("home"));
+
+    const homePassesThisMonth = homePasses.filter((p) => {
+      const st = (p.status || "").toLowerCase();
+      if (st === "cancelled") return false;
+      const passDate = new Date(p.appliedAt || p.createdAt || p.departureTime || p.fromTime || 0);
+      return passDate.getFullYear() === currentYear && passDate.getMonth() === currentMonth;
+    });
+
+    const homePassPendingCount = homePasses.filter((p) =>
+      ["pending", "recommended"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const homePassApprovedCount = homePasses.filter((p) =>
+      ["approved", "gate_pass_issued"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const currentlyOutsideHomePass = homePasses.filter((p) =>
+      ["out", "overdue"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const homePassReturnedCount = homePasses.filter(
+      (p) => (p.status || "").toLowerCase() === "returned"
+    ).length;
 
     // Late returns in last 90 days
     const lateReturnsCount = studentPasses.filter((p) => {
-      const passDate = new Date(p.actualReturnTime || p.appliedAt || 0);
+      const passDate = new Date(p.actualReturnTime || p.appliedAt || p.createdAt || 0);
       if (passDate < ninetyDaysAgo) return false;
-      if (p.isLate || p.status === PASS_STATUSES.OVERDUE) return true;
-      if (p.timeline && p.timeline.some((t) => t.status === "overdue" || (t.note && t.note.toLowerCase().includes("late")))) {
-        return true;
-      }
-      return false;
+      return Boolean(p.isLate) || (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE;
     }).length;
 
     return {
       ...s,
       campusStatus,
       activePass,
-      homePassesUsedThisMonth: homePassesThisMonth,
-      lateReturnsCount: lateReturnsCount,
+      homePassApplicationsThisMonth: homePassesThisMonth.length,
+      homePassesUsedThisMonth: homePassesThisMonth.length,
+      homePassPendingCount,
+      homePassApprovedCount,
+      currentlyOutsideHomePass,
+      homePassReturnedCount,
+      homePassTotalApplications: homePasses.filter((p) => (p.status || "").toLowerCase() !== "cancelled").length,
+      lateReturnsCount,
     };
   });
 
@@ -696,21 +752,23 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
   }
 
   if (filters.floor && filters.floor !== "all") {
-    filtered = filtered.filter((s) => s.floor === filters.floor);
+    filtered = filtered.filter((s) => matchesFloorFilter(s.floor, filters.floor));
   }
 
   if (filters.campusStatus && filters.campusStatus !== "all") {
     filtered = filtered.filter((s) => s.campusStatus === filters.campusStatus);
   }
 
-  if (filters.homePassesUsed && filters.homePassesUsed !== "all") {
-    filtered = filtered.filter((s) => String(s.homePassesUsedThisMonth) === String(filters.homePassesUsed));
-  }
-
-  if (filters.lateReturns === "has_late") {
-    filtered = filtered.filter((s) => s.lateReturnsCount > 0);
-  } else if (filters.lateReturns === "repeat_late") {
-    filtered = filtered.filter((s) => s.lateReturnsCount >= 2);
+  if (filters.homePass && filters.homePass !== "all") {
+    if (filters.homePass === "has_applications") {
+      filtered = filtered.filter((s) => s.homePassApplicationsThisMonth > 0);
+    } else if (filters.homePass === "currently_outside") {
+      filtered = filtered.filter((s) => s.currentlyOutsideHomePass > 0);
+    } else if (filters.homePass === "pending") {
+      filtered = filtered.filter((s) => s.homePassPendingCount > 0);
+    } else if (filters.homePass === "approved") {
+      filtered = filtered.filter((s) => s.homePassApprovedCount > 0);
+    }
   }
 
   const paginationMeta = paginate(filtered, page, pageSize);
@@ -742,11 +800,11 @@ export async function getByIdScoped(studentId) {
   if (!isCampusWide) {
     const user = getActiveStaffOrHod();
     const dept = user.dept || user.department || "CSE";
-    const isStaff = user.role === ROLES.STAFF;
+    const isStaff = user.role === ROLES.STAFF || user.role === "staff";
     const assignedYears = Array.isArray(user.assignedYears) ? user.assignedYears : [];
 
     const sDept = student.department || student.dept || "";
-    if (sDept !== dept) {
+    if (dept !== "ALL" && sDept.toUpperCase() !== dept.toUpperCase()) {
       return errorResponse("NOT_ALLOWED", "Student record is out of your department scope.");
     }
 
@@ -755,23 +813,49 @@ export async function getByIdScoped(studentId) {
     }
   }
 
-  // Enrich with pass history
-  const passes = getPersistentMock(STORAGE_KEYS.PASSES, MOCK_PASSES);
-  const studentPasses = passes
-    .filter((p) => p.studentId === student.id || p.studentId === student.studentId)
-    .sort((a, b) => new Date(b.appliedAt || 0) - new Date(a.appliedAt || 0));
+  // Enrich with real pass history from MySQL
+  let studentPasses = [];
+  if (typeof window !== "undefined") {
+    try {
+      const targetKey = student.studentId || student.id;
+      const res = await fetch(`/api/outpass/list?studentId=${encodeURIComponent(targetKey)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok && Array.isArray(json.data)) {
+          studentPasses = json.data.sort(
+            (a, b) => new Date(b.appliedAt || b.createdAt || 0) - new Date(a.appliedAt || a.createdAt || 0)
+          );
+        }
+      }
+    } catch (e) {
+      console.warn("Could not fetch student pass history from MySQL:", e);
+    }
+  }
 
-  const overduePass = studentPasses.find((p) => p.status === PASS_STATUSES.OVERDUE);
-  const outPass = studentPasses.find((p) => p.status === PASS_STATUSES.OUT);
+  const overduePass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
+  const outPass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OUT);
   let campusStatus = "in_campus";
   if (overduePass) campusStatus = "overdue";
   else if (outPass) campusStatus = "out";
 
   const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000);
+
+  const homePasses = studentPasses.filter((p) => (p.type || "").toLowerCase().includes("home"));
+  const homePassApplicationsThisMonth = homePasses.filter((p) => {
+    if ((p.status || "").toLowerCase() === "cancelled") return false;
+    const passDate = new Date(p.appliedAt || p.createdAt || p.departureTime || 0);
+    return passDate.getFullYear() === currentYear && passDate.getMonth() === currentMonth;
+  }).length;
+  const currentlyOutsideHomePass = homePasses.filter((p) =>
+    ["out", "overdue"].includes((p.status || "").toLowerCase())
+  ).length;
+
   const lateReturnsCount = studentPasses.filter((p) => {
-    const passDate = new Date(p.actualReturnTime || p.appliedAt || 0);
-    return passDate >= ninetyDaysAgo && (p.isLate || p.status === PASS_STATUSES.OVERDUE);
+    const passDate = new Date(p.actualReturnTime || p.appliedAt || p.createdAt || 0);
+    return passDate >= ninetyDaysAgo && (Boolean(p.isLate) || (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
   }).length;
 
   return successResponse({
@@ -779,6 +863,9 @@ export async function getByIdScoped(studentId) {
     campusStatus,
     activePass: overduePass || outPass || null,
     passes: studentPasses,
+    homePassApplicationsThisMonth,
+    homePassesUsedThisMonth: homePassApplicationsThisMonth,
+    currentlyOutsideHomePass,
     lateReturnsCount,
   });
 }

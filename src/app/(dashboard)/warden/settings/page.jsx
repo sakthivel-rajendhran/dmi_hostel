@@ -82,10 +82,7 @@ export default function WardenSettingsPage() {
 
   return (
     <div className="space-y-6 max-w-4xl pb-12">
-      <PageHeader
-        title="Hostel Policy & Operational Workflows"
-        subtitle="Manage switchable operations, room allocation mode, and executive letter approvals"
-      />
+      <PageHeader title="Hostel Policy & Operational Workflows" />
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Card 1: Core Approval & Operational Policies */}

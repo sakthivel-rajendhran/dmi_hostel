@@ -337,7 +337,7 @@ export default function StudentPassesPage() {
           const isHome = (row.type || "").toLowerCase().includes("home") || row.workflowType === "HOME";
           const rawStatus = (row.status || "").toLowerCase();
           const displayStatus = isHome && rawStatus === "pending" ? "pending_staff" : status;
-          return <StatusChip status={displayStatus} />;
+          return <StatusChip status={displayStatus} className="whitespace-nowrap" />;
         },
       },
       {
@@ -388,22 +388,19 @@ export default function StudentPassesPage() {
   }, [filteredPasses]);
 
   return (
-    <div className="space-y-4 pb-[calc(var(--tabbar-h)+1.5rem)] lg:pb-8">
+    <div className="space-y-4 lg:space-y-5 w-full min-w-0 pb-[calc(var(--tabbar-h)+1.5rem)] lg:pb-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 lg:gap-4">
+        <div className="min-w-0">
           <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             My Passes
             <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono font-bold">
               {filteredPasses.length}
             </span>
           </h2>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            Track and manage your hostel permissions
-          </span>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
           {/* View Mode Toggle for desktop/tablet */}
           <div className="hidden sm:inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200/60 dark:border-slate-700/60 text-xs">
             <button
@@ -450,53 +447,56 @@ export default function StudentPassesPage() {
         placeholder="Search by destination or Pass ID..."
       />
 
-      {/* Filter Chips - Horizontally scrollable status chips with dynamic count badges */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
-        {STATUS_FILTERS.map((f) => {
-          const isActive = selectedStatus === f.id;
-          const count = statusCounts[f.id] ?? 0;
-          return (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setSelectedStatus(f.id)}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${
-                isActive
-                  ? "bg-primary text-white shadow-sm ring-2 ring-primary/20"
-                  : "bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-              }`}
-            >
-              <span>{f.label}</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+      {/* Filters & Type Controls Toolbar (Stacked on mobile/tablet, aligned single row on desktop >=1024px) */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+        {/* Filter Chips - Horizontally scrollable on mobile; wrapped cleanly on desktop */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0 lg:flex-wrap lg:overflow-visible lg:pb-0">
+          {STATUS_FILTERS.map((f) => {
+            const isActive = selectedStatus === f.id;
+            const count = statusCounts[f.id] ?? 0;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSelectedStatus(f.id)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${
                   isActive
-                    ? "bg-white/20 text-white"
-                    : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                    ? "bg-primary text-white shadow-sm ring-2 ring-primary/20"
+                    : "bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
               >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span>{f.label}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Secondary Type Controls */}
-      <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-fit text-xs">
-        {["all", "local", "home"].map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setSelectedType(t)}
-            className={`px-2.5 py-1 rounded-lg font-bold capitalize transition ${
-              selectedType === t
-                ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-          >
-            {t === "all" ? "All Types" : t}
-          </button>
-        ))}
+        {/* Secondary Type Controls */}
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-fit text-xs shrink-0">
+          {["all", "local", "home"].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setSelectedType(t)}
+              className={`px-2.5 py-1 rounded-lg font-bold capitalize transition ${
+                selectedType === t
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              }`}
+            >
+              {t === "all" ? "All Types" : t}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Passes List States */}
@@ -575,16 +575,16 @@ export default function StudentPassesPage() {
           {/* Responsive Card Grid View (Always on <1024px, and on desktop when viewMode === 'cards') */}
           <div className={`${viewMode === "table" ? "lg:hidden " : ""}space-y-6`}>
             {Object.entries(groupedByMonth).map(([month, monthPasses]) => (
-              <div key={month} className="space-y-2.5">
+              <div key={month} className="space-y-2.5 lg:space-y-3">
                 {/* Sticky Month Header */}
-                <div className="sticky top-14 z-10 py-1 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md">
+                <div className="sticky top-14 lg:top-16 z-10 py-1 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md">
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
                     {month} ({monthPasses.length})
                   </span>
                 </div>
 
-                {/* Responsive Card Grid: 1 col on mobile, 2 cols on tablet, 3 cols on large desktop */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {/* Responsive Card Grid: mobile/tablet preserved (1/2 cols); desktop 2 cols up to 1535px, 3 cols >=1536px */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5 lg:gap-5 items-stretch">
                   {monthPasses.map((pass) => {
                     const isOverdue = (pass.status || "").toLowerCase() === PASS_STATUSES.OVERDUE;
                     const isRejected = (pass.status || "").toLowerCase() === PASS_STATUSES.REJECTED;
@@ -595,9 +595,9 @@ export default function StudentPassesPage() {
                     return (
                       <Card
                         key={pass.id}
-                        className={`p-3.5 sm:p-4 transition-all duration-200 hover:shadow-md relative overflow-visible flex flex-col justify-between gap-3 ${
+                        className={`p-3.5 sm:p-4 lg:p-5 lg:h-full lg:rounded-2xl min-w-0 transition-all duration-200 hover:shadow-md relative overflow-visible flex flex-col justify-between gap-3 lg:gap-3.5 ${
                           isOverdue
-                            ? "border-red-400/80 bg-red-50/40 dark:border-red-500/50 dark:bg-red-950/20"
+                            ? "lg:pl-6 border-red-400/80 bg-red-50/40 dark:border-red-500/50 dark:bg-red-950/20"
                             : isRejected
                             ? "border-rose-200/90 dark:border-rose-900/50 bg-white dark:bg-slate-900 shadow-xs"
                             : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900"
@@ -605,13 +605,13 @@ export default function StudentPassesPage() {
                       >
                         {/* Overdue left accent strip */}
                         {isOverdue && (
-                          <div className="absolute top-0 bottom-0 left-0 w-1.5 bg-red-500 rounded-l-2xl" />
+                          <div className="absolute top-0 bottom-0 left-0 w-1.5 bg-red-500 rounded-l-[28px] lg:rounded-l-2xl" />
                         )}
 
                         {/* Top & Middle Content Container */}
-                        <div className="space-y-3">
-                          {/* 1. Header: Pass Icon + ID/Type/Destination (Left) & Status Badge + 3-Dot Menu (Right) */}
-                          <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+                        <div className="space-y-3 lg:space-y-3.5 min-w-0 flex-1 flex flex-col">
+                          {/* 1A. MOBILE & TABLET HEADER (<1024px) - Strictly Preserved */}
+                          <div className="lg:hidden flex items-start justify-between gap-2.5 sm:gap-3">
                             {/* Left: Icon & Pass Info */}
                             <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
                               <div
@@ -679,8 +679,83 @@ export default function StudentPassesPage() {
                             </div>
                           </div>
 
+                          {/* 1B. DESKTOP HEADER (>=1024px) - Flexible Wrap + Full-Width Destination + Fixed Menu */}
+                          <div className="hidden lg:flex lg:flex-col lg:gap-2.5 min-w-0">
+                            <div className="flex items-start justify-between gap-2 min-w-0">
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <div
+                                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                    isRejected
+                                      ? "bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
+                                      : isHome
+                                      ? "bg-purple-100 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400"
+                                      : "bg-blue-100 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400"
+                                  }`}
+                                >
+                                  {isHome ? <Home className="w-5 h-5" /> : <MapPin className="w-5 h-5" />}
+                                </div>
+
+                                <div className="min-w-0 flex-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                    <span
+                                      className="font-mono text-xs font-extrabold text-slate-800 dark:text-slate-200 tracking-tight whitespace-nowrap"
+                                      title={pass.passNumber || pass.id}
+                                    >
+                                      {pass.passNumber || pass.id}
+                                    </span>
+                                    {isOverdue && (
+                                      <span className="relative flex h-2 w-2 shrink-0" title="Overdue">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                      {pass.type}
+                                    </span>
+                                  </div>
+
+                                  <StatusChip
+                                    className="whitespace-nowrap shrink-0 max-w-full"
+                                    status={
+                                      isHome && (pass.status || "").toLowerCase() === "pending"
+                                        ? "pending_staff"
+                                        : pass.status
+                                    }
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="shrink-0 self-start">
+                                <DropdownMenu
+                                  trigger={
+                                    <button
+                                      type="button"
+                                      aria-label="Pass options"
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition focus:outline-none"
+                                    >
+                                      <MoreVertical className="w-4 h-4" />
+                                    </button>
+                                  }
+                                  align="right"
+                                  className="w-52 z-50 shadow-xl"
+                                  items={menuItems}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Full-width Destination */}
+                            <div className="min-w-0">
+                              <h4
+                                className="font-bold text-[15px] leading-snug text-slate-900 dark:text-white line-clamp-2 break-words"
+                                title={pass.destination || pass.studentName}
+                              >
+                                {pass.destination || pass.studentName || "Outpass Request"}
+                              </h4>
+                            </div>
+                          </div>
+
                           {/* 2. Schedule / Date & Time Row */}
-                          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/60 flex items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
+                          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/60 lg:px-3 lg:py-2 lg:rounded-xl lg:bg-slate-50/90 lg:dark:bg-slate-800/50 lg:border lg:border-slate-100 lg:dark:border-slate-800/70 flex items-center lg:justify-between gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
                             <div className="inline-flex items-center gap-1.5 min-w-0">
                               <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
                               <span className="whitespace-nowrap font-medium text-slate-700 dark:text-slate-300 text-[11px] sm:text-xs">
@@ -700,7 +775,7 @@ export default function StudentPassesPage() {
 
                           {/* 3. Rejection Remarks Container */}
                           {isRejected && rejectionInfo && (
-                            <div className="w-full p-3 sm:p-3.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs shadow-xs">
+                            <div className="w-full p-3 sm:p-3.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs shadow-xs overflow-hidden">
                               <div className="flex items-center gap-1.5 font-bold text-rose-800 dark:text-rose-300 mb-1">
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                                 <span>{rejectionInfo.label}:</span>
@@ -714,12 +789,12 @@ export default function StudentPassesPage() {
 
                         {/* 4. Card Footer: Applied Date (Left) and View Timeline (Right) */}
                         <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 mt-auto">
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium shrink-0">
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium shrink-0 whitespace-nowrap">
                             Applied {formatDateTime(pass.appliedAt || pass.createdAt, "dd MMM yyyy")}
                           </span>
                           <Link
                             href={`/student/passes/${pass.id}`}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-primary dark:text-indigo-400 hover:text-primary/80 transition-colors shrink-0 group"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-primary dark:text-indigo-400 hover:text-primary/80 transition-colors shrink-0 whitespace-nowrap group"
                           >
                             <span>View timeline</span>
                             <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />

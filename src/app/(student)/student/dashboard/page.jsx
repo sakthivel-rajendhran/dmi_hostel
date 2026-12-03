@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth.js";
 import { useStudentPasses, useMyActivePass } from "@/hooks/queries/usePasses.js";
-import { useMyProfile } from "@/hooks/queries/useStudents.js";
+import { useMyProfile, useProfileCompleteness } from "@/hooks/queries/useStudents.js";
 import { StatusChip } from "@/components/ui/StatusChip.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Card } from "@/components/ui/Card.jsx";
@@ -151,8 +151,10 @@ export default function StudentDashboardPage() {
 
   /* ── Data Hooks ── */
   const { data: profile } = useMyProfile(studentId);
+  const { data: completeness } = useProfileCompleteness(studentId);
   const { data: passes = [], isLoading: passesLoading, refetch: refetchPasses } = useStudentPasses(studentId);
   const { data: activePass, isLoading: activeLoading, refetch: refetchActive } = useMyActivePass(studentId);
+  const isProfileBelowThreshold = Boolean(completeness && completeness.percentage < 80);
 
   /* ── Computed Values ── */
   const currentHour = new Date().getHours();
@@ -283,11 +285,24 @@ export default function StudentDashboardPage() {
                   You&apos;re currently inside the hostel campus. Need to step out?
                 </p>
                 <div className="mt-4">
-                  <Link href="/student/apply">
-                    <Button variant="primary" size="sm" iconLeft={PlusCircle} className="font-bold text-xs">
-                      Apply for a Pass
-                    </Button>
-                  </Link>
+                  {isProfileBelowThreshold ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        Complete at least 80% of your profile to apply for a Gate Pass. ({completeness?.percentage ?? 0}% done)
+                      </p>
+                      <Link href="/student/profile">
+                        <Button variant="primary" size="sm" iconRight={ArrowRight} className="font-bold text-xs">
+                          Complete Student Profile
+                        </Button>
+                      </Link>
+                    </div>
+                  ) : (
+                    <Link href="/student/apply">
+                      <Button variant="primary" size="sm" iconLeft={PlusCircle} className="font-bold text-xs">
+                        Apply for a Pass
+                      </Button>
+                    </Link>
+                  )}
                 </div>
               </div>
             </Card>
@@ -353,11 +368,24 @@ export default function StudentDashboardPage() {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   No pass applications on record yet.
                 </p>
-                <Link href="/student/apply" className="mt-3">
-                  <Button variant="outline" size="sm" className="text-xs font-bold">
-                    Apply for your first pass
-                  </Button>
-                </Link>
+                {isProfileBelowThreshold ? (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      Complete at least 80% of your profile to apply for a Gate Pass.
+                    </p>
+                    <Link href="/student/profile" className="inline-block">
+                      <Button variant="outline" size="sm" className="text-xs font-bold">
+                        Complete Student Profile
+                      </Button>
+                    </Link>
+                  </div>
+                ) : (
+                  <Link href="/student/apply" className="mt-3">
+                    <Button variant="outline" size="sm" className="text-xs font-bold">
+                      Apply for your first pass
+                    </Button>
+                  </Link>
+                )}
               </div>
             </Card>
           )}

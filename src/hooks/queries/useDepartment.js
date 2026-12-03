@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "./queryKeys.js";
 import { reportService } from "@/lib/services/reportService.js";
@@ -85,12 +85,12 @@ export function useRecommendQueue(filters = {}) {
   const [isError, setIsError] = useState(false);
   const [error, setError] = useState(null);
 
-  const filtersRef = useRef(filters);
-  filtersRef.current = filters;
+  const filtersKey = JSON.stringify(filters);
 
   const refetch = useCallback(async () => {
     try {
-      const res = await passService.listForDepartment({ filters: filtersRef.current, page: 1, pageSize: 100 });
+      const parsedFilters = JSON.parse(filtersKey);
+      const res = await passService.listForDepartment({ filters: parsedFilters, page: 1, pageSize: 100 });
       if (res.ok) {
         setData(res.data || []);
         setIsError(false);
@@ -105,16 +105,38 @@ export function useRecommendQueue(filters = {}) {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [filtersKey]);
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
-    refetch();
+
+    const loadQueue = async () => {
+      try {
+        const parsedFilters = JSON.parse(filtersKey);
+        const res = await passService.listForDepartment({ filters: parsedFilters, page: 1, pageSize: 100 });
+        if (!isMounted) return;
+        if (res.ok) {
+          setData(res.data || []);
+          setIsError(false);
+          setError(null);
+        } else {
+          setIsError(true);
+          setError(new Error(res.message || "Failed to load pass requests"));
+        }
+      } catch (err) {
+        if (!isMounted) return;
+        setIsError(true);
+        setError(err);
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
+    loadQueue();
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        refetch();
+        loadQueue();
       }
     };
 
@@ -124,7 +146,7 @@ export function useRecommendQueue(filters = {}) {
     }
 
     const interval = setInterval(() => {
-      if (isMounted) refetch();
+      if (isMounted) loadQueue();
     }, 10000);
 
     return () => {
@@ -135,7 +157,7 @@ export function useRecommendQueue(filters = {}) {
         document.removeEventListener("visibilitychange", handleFocus);
       }
     };
-  }, [refetch]);
+  }, [filtersKey]);
 
   return { data, isLoading, isError, error, refetch };
 }
@@ -163,15 +185,28 @@ export function useRecommendStats() {
 
   useEffect(() => {
     let isMounted = true;
-    refetch();
+    const loadStats = async () => {
+      try {
+        const res = await passService.getRecommendationStats();
+        if (isMounted && res.ok) {
+          setData(res.data);
+        }
+      } catch (err) {
+        console.warn("Failed to fetch recommendation stats:", err);
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
+    loadStats();
     const interval = setInterval(() => {
-      if (isMounted) refetch();
+      if (isMounted) loadStats();
     }, 10000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [refetch]);
+  }, []);
 
   return { data, isLoading, refetch };
 }
@@ -235,21 +270,6 @@ export function useUndoRecommendation() {
   }, []);
 
   return { mutateAsync, isPending };
-}
-
-/**
- * Hook for HOD Analytics
- */
-export function useDeptAnalytics(range = "this_month") {
-  return useQuery({
-    queryKey: queryKeys.department.analytics(range),
-    queryFn: async () => {
-      const res = await reportService.departmentAnalytics({ range });
-      if (!res.ok) throw new Error(res.message || "Failed to load analytics");
-      return res.data;
-    },
-    staleTime: 30000,
-  });
 }
 
 /**

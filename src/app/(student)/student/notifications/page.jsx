@@ -33,6 +33,7 @@ import { timeAgo, formatDateTime } from "@/lib/utils/format.js";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Skeleton } from "@/components/ui/Skeleton.jsx";
+import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
 import { cn } from "@/lib/utils/cn.js";
 import {
   getNotificationVisual,
@@ -199,6 +200,9 @@ export default function StudentNotificationsPage() {
           </Button>
         )}
       </div>
+
+      {/* Background Web Push Opt-in Control */}
+      <PushNotificationCard compact />
 
       {/* Filter Chips */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">

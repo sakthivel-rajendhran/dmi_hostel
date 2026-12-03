@@ -30,8 +30,15 @@ export function useAuth() {
   }, [refreshSession]);
 
   const login = useCallback(
-    async (role, identifier, password) => {
-      const res = await authService.login({ role, identifier, password });
+    async (identifierOrOptions, legacyIdentifier, legacyPassword, legacyRemember = true) => {
+      const payload =
+        typeof identifierOrOptions === "object" && identifierOrOptions !== null
+          ? identifierOrOptions
+          : legacyPassword !== undefined
+          ? { identifier: legacyIdentifier, password: legacyPassword, rememberMe: legacyRemember }
+          : { identifier: identifierOrOptions, password: legacyIdentifier, rememberMe: true };
+
+      const res = await authService.login(payload);
       if (res.ok) {
         setSession(res.data);
         return { success: true, session: res.data };
@@ -44,7 +51,7 @@ export function useAuth() {
   const logout = useCallback(async () => {
     await authService.logout();
     setSession(null);
-    router.push("/");
+    router.push("/login");
   }, [router]);
 
   const switchRole = useCallback(

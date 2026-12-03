@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
+import { sendPushToUser } from "@/lib/server/webPush.js";
 
 export async function POST(request, context) {
   try {
@@ -144,6 +145,14 @@ export async function POST(request, context) {
         [notifId, currentPass.student_id, `Your ${currentPass.type} request was declined by staff: ${remarks}`, currentPass.id]
       ).catch(() => {});
 
+      await sendPushToUser(currentPass.student_id, {
+        title: "Pass Declined by Staff",
+        body: `Your ${currentPass.type} request was declined by staff: ${remarks}`,
+        type: "pass_rejected",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
+
       return NextResponse.json({
         ok: true,
         data: { id: currentPass.id, status: "rejected", overall_status: "STAFF_REJECTED" },
@@ -207,6 +216,14 @@ export async function POST(request, context) {
         [notifId, currentPass.student_id, `Your ${currentPass.type} request was declined by HOD: ${remarks}`, currentPass.id]
       ).catch(() => {});
 
+      await sendPushToUser(currentPass.student_id, {
+        title: "Pass Declined by HOD",
+        body: `Your ${currentPass.type} request was declined by HOD: ${remarks}`,
+        type: "pass_rejected",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
+
       return NextResponse.json({
         ok: true,
         data: { id: currentPass.id, status: "rejected", overall_status: "HOD_REJECTED" },
@@ -254,6 +271,14 @@ export async function POST(request, context) {
           currentPass.id,
         ]
       ).catch(() => {});
+
+      await sendPushToUser(currentPass.student_id, {
+        title: "Pass Application Declined",
+        body: `Your ${currentPass.type} request was rejected by Chief Warden: ${remarks}`,
+        type: "pass_rejected",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
 
       return NextResponse.json({
         ok: true,

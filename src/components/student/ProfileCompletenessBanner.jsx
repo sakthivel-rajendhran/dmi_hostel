@@ -22,7 +22,7 @@ export function ProfileCompletenessBanner() {
     }
   }, [studentId]);
 
-  if (isDismissed || !completeness || completeness.complete || completeness.percentage === 100) {
+  if (isDismissed || !completeness || completeness.complete || completeness.percentage >= 80) {
     return null;
   }
 
@@ -50,8 +50,13 @@ export function ProfileCompletenessBanner() {
             </h4>
           </div>
           <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-200/90">
-            Please fill in your {completeness.missingFields.slice(0, 3).join(", ")}
-            {completeness.missingFields.length > 3 ? " and more" : ""} to enable outpass submissions.
+            Complete at least 80% of your profile to apply for a Gate Pass.
+            {completeness.missingFields?.length > 0 && (
+              <>
+                {" "}Missing: {completeness.missingFields.slice(0, 3).join(", ")}
+                {completeness.missingFields.length > 3 ? " and more" : ""}.
+              </>
+            )}
           </p>
           <div className="mt-2.5">
             <Link

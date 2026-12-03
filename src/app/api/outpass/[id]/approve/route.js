@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import crypto from "crypto";
 import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
+import { sendPushToUser } from "@/lib/server/webPush.js";
 
 export async function POST(request, context) {
   try {
@@ -140,6 +141,14 @@ export async function POST(request, context) {
         [notifId, currentPass.student_id, currentPass.id]
       ).catch(() => {});
 
+      await sendPushToUser(currentPass.student_id, {
+        title: "Pass Recommended by Staff",
+        body: "Your Home Pass has been recommended by staff and forwarded to the Head of Department (HOD).",
+        type: "pass_recommended",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
+
       // HOD notification
       if (currentPass.assigned_hod_user_id) {
         const hodNotifId = `NOTIF-HOD-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -240,6 +249,14 @@ export async function POST(request, context) {
         [notifId, currentPass.student_id, currentPass.id]
       ).catch(() => {});
 
+      await sendPushToUser(currentPass.student_id, {
+        title: "Pass Forwarded by HOD",
+        body: "Your Home Pass has been endorsed by your Head of Department and forwarded to the Chief Warden.",
+        type: "pass_recommended",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
+
       // Warden notification
       const wardenNotifId = `NOTIF-WARDEN-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
       await query(
@@ -261,14 +278,14 @@ export async function POST(request, context) {
 
     // 5. WARDEN ACTION
     if (effectiveRole === "warden" || effectiveRole === "admin") {
-      // For Home Pass, verify that HOD has endorsed it (unless explicit emergency pass)
+      // For Home Pass, verify that BOTH Staff and HOD have endorsed it (unless explicit emergency pass)
       if (isHome && !Boolean(currentPass.emergency)) {
-        if (currentPass.hod_approval_status !== "APPROVED" && currentPass.overall_status !== "PENDING_WARDEN") {
+        if (currentPass.staff_approval_status !== "APPROVED" || currentPass.hod_approval_status !== "APPROVED") {
           return NextResponse.json(
             {
               ok: false,
               code: "WORKFLOW_SEQUENCE_ERROR",
-              message: "Cannot issue gate pass: Home Outpass must be endorsed by both Staff and HOD before Warden approval.",
+              message: "Cannot issue gate pass: Home Outpass must be recommended by both Staff and HOD before Warden approval.",
             },
             { status: 400 }
           );
@@ -320,6 +337,14 @@ export async function POST(request, context) {
           currentPass.id,
         ]
       ).catch(() => {});
+
+      await sendPushToUser(currentPass.student_id, {
+        title: "Gate Pass Issued",
+        body: `Your ${currentPass.type} has been officially approved. Your digital Gate QR is now ready for scanning at the Main Gate.`,
+        type: "pass_approved",
+        passId: currentPass.id,
+        url: `/student/passes/${currentPass.id}`,
+      });
 
       return NextResponse.json({
         ok: true,

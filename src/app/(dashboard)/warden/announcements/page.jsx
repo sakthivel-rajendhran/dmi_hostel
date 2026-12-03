@@ -47,10 +47,7 @@ export default function WardenAnnouncementsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Hostel Announcements & Circulars"
-        subtitle="Broadcast urgent notices and reminders to all hostel residents"
-      />
+      <PageHeader title="Hostel Announcements & Circulars" />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Broadcast Form */}

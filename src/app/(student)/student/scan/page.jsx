@@ -534,12 +534,12 @@ export default function StudentGateScanPage() {
                 ? "Ready for Gate EXIT — Scan to OUT"
                 : "Scan Gate QR"}
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-              {getMovementStatus(activePass) === MOVEMENT_STATES.OUTSIDE_CAMPUS ||
-              getMovementStatus(activePass) === MOVEMENT_STATES.NOT_EXITED
-                ? `Pass #${activePass.passNumber || activePass.id}`
-                : "Point camera at the physical Main Gate screen"}
-            </p>
+            {(getMovementStatus(activePass) === MOVEMENT_STATES.OUTSIDE_CAMPUS ||
+              getMovementStatus(activePass) === MOVEMENT_STATES.NOT_EXITED) && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                Pass #{activePass.passNumber || activePass.id}
+              </p>
+            )}
           </div>
         </div>
       </div>

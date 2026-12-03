@@ -201,9 +201,6 @@ export default function WardenGateQrPage() {
               <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
                 Gate QR Poster Management
               </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Print official single-page A4 landscape security posters for campus checkpoints
-              </p>
             </div>
 
             <div className="flex items-center gap-2.5">

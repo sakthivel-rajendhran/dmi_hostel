@@ -410,7 +410,7 @@ export default function StudentPassDetailsPage() {
                 </div>
 
                 {/* Prominent State-Aware Scan Button */}
-                <div className="space-y-2 pt-1">
+                <div className="pt-1">
                   <Link href={`/student/scan?passId=${pass.id}`} className="block w-full">
                     <Button
                       variant="primary"
@@ -422,52 +422,41 @@ export default function StudentPassDetailsPage() {
                         : "Scan to OUT"}
                     </Button>
                   </Link>
-                  <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
-                    Scan the fixed Gate QR poster at the security checkpoint using your camera.
-                  </p>
                 </div>
               </Card>
             ) : isReturned ? (
               /* PASS COMPLETED STATE */
-              <Card className="p-5 text-center space-y-3 bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                  <CheckCheck className="w-6 h-6" />
+              <Card className="p-5 text-center space-y-2.5 bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                  <CheckCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-emerald-600 text-white font-extrabold text-xs uppercase tracking-wider mb-1.5">
+                  <span className="inline-block px-3 py-1 rounded-full bg-emerald-600 text-white font-extrabold text-xs uppercase tracking-wider mb-1">
                     PASS COMPLETED
                   </span>
                   <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">
                     Outpass Completed &bull; Closed
                   </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto mt-0.5">
-                    Campus re-entry has been officially recorded. No further scanning is required.
-                  </p>
                 </div>
               </Card>
             ) : isApprovedWaiting ? (
-              /* Approved but gate pass not issued yet */
-              <Card className="p-5 text-center space-y-3 bg-slate-50/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 flex items-center justify-center text-primary">
-                  <Clock className="w-6 h-6" />
+              /* Approved but gate pass ready */
+              <Card className="p-5 text-center space-y-2.5 bg-slate-50/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 flex items-center justify-center text-primary">
+                  <Clock className="w-5 h-5" />
                 </div>
-                <div>
-                  <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">
-                    Pass Approved &bull; Ready for Gate Departure
-                  </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto mt-0.5">
-                    Chief Warden has approved your request. Scan the gate poster when leaving campus.
-                  </p>
-                </div>
+                <h4 className="font-bold text-xs text-slate-800 dark:text-slate-200">
+                  Pass Approved &bull; Ready for Gate Departure
+                </h4>
               </Card>
             ) : (
-              /* Other status note */
+              /* Other status */
               <Card className="p-3.5 bg-slate-50/80 dark:bg-slate-900/60 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2.5">
                 <Info className="w-4 h-4 text-slate-400 shrink-0" />
                 <span>
                   {pass.status === PASS_STATUSES.CANCELLED
-                    ? "This outpass was cancelled."
-                    : "Pass will be ready for gate scanning once approved by authorities."}
+                    ? "Cancelled"
+                    : "Awaiting authorization"}
                 </span>
               </Card>
             )}

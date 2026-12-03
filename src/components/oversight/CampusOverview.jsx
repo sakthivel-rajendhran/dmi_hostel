@@ -133,9 +133,6 @@ export function CampusOverview({ role = "correspondent" }) {
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
             Campus Executive Overview
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Trust analytics, resident clearance metrics & gate security audit
-          </p>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">

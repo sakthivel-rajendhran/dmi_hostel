@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { query } from "@/lib/db/mysql.js";
 import { resolveHomeOutpassReviewers } from "@/lib/services/reviewerAssignmentService.js";
+import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 
 export async function POST(request) {
   try {
@@ -176,12 +177,36 @@ export async function POST(request) {
       }
     }
 
-    // Retrieve student profile from MySQL
+    // Retrieve full student profile from MySQL & enforce 80% profile completion threshold
     const studentProfileRows = await query(
-      "SELECT name, department, year, room_number, floor, phone, guardian_phone FROM students WHERE student_id = ? OR id = ? LIMIT 1",
+      `SELECT s.*, u.email
+       FROM students s
+       LEFT JOIN users u ON u.id = s.id OR u.id = s.student_id
+       WHERE s.student_id = ? OR s.id = ?
+       LIMIT 1`,
       [stuId, stuId]
     );
-    const studentInfo = (studentProfileRows && studentProfileRows[0]) || {};
+    if (!studentProfileRows || studentProfileRows.length === 0) {
+      return NextResponse.json(
+        { ok: false, code: "STUDENT_NOT_FOUND", message: "Student profile record not found." },
+        { status: 404 }
+      );
+    }
+    const studentInfo = studentProfileRows[0];
+    const profileStats = calculateProfileCompletion(studentInfo);
+    if (!profileStats.meets80Threshold) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "PROFILE_INCOMPLETE_80",
+          message: "Complete at least 80% of your profile to apply for a Gate Pass.",
+          percentage: profileStats.percentage,
+          threshold: 80,
+          missingFields: profileStats.missingFields,
+        },
+        { status: 403 }
+      );
+    }
 
     const passId = `OP-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const passNumber = `PASS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
