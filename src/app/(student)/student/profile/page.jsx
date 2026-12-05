@@ -35,7 +35,6 @@ import { queryKeys } from "@/hooks/queries/queryKeys.js";
 import { studentProfileSchema } from "@/lib/validators.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Modal } from "@/components/ui/Modal.jsx";
-import { ProfilePhotoCropModal } from "@/components/profile/ProfilePhotoCropModal.jsx";
 import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
 import { validatePhotoFile } from "@/lib/utils/image.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
@@ -100,12 +99,9 @@ export default function StudentProfilePage() {
   const [showSignOutModal, setShowSignOutModal] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
-  // Photo Crop States
+  // Direct Photo Upload State
   const fileInputRef = useRef(null);
-  const [showCropModal, setShowCropModal] = useState(false);
-  const [selectedCropFile, setSelectedCropFile] = useState(null);
-  const [pendingPhotoFile, setPendingPhotoFile] = useState(null);
-  const [pendingPhotoPreview, setPendingPhotoPreview] = useState(null);
+  const [uploadedPhotoOverride, setUploadedPhotoOverride] = useState(null);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
   // Completion Breakdown Modal
@@ -195,26 +191,10 @@ export default function StudentProfilePage() {
     };
   }, [profile]);
 
-  // Handle Photo File Selection
-  const handleFileSelect = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = "";
-
-    const validation = await validatePhotoFile(file);
-    if (!validation.valid) {
-      toast.error(validation.error);
-      return;
-    }
-
-    setSelectedCropFile(file);
-    setShowCropModal(true);
-  };
-
   // Sync updated Cloudinary URL to local session & React Query cache
   const syncUploadedPhoto = (photoUrl) => {
     if (!photoUrl) return;
+    setUploadedPhotoOverride(photoUrl);
     if (typeof window !== "undefined") {
       try {
         for (const storage of [localStorage, sessionStorage]) {
@@ -238,21 +218,22 @@ export default function StudentProfilePage() {
     queryClient.invalidateQueries({ queryKey: queryKeys.students.completeness(studentId) });
   };
 
-  // Confirm Cropped Photo
-  const handleConfirmCrop = (data) => {
-    setPendingPhotoFile(data.blob);
-    setPendingPhotoPreview(data.dataUrl);
-    setShowCropModal(false);
-    toast.success("Preview ready! Click Upload to save your new profile photo.");
-  };
+  // Handle Photo File Selection -> Validate & Upload Automatically to Cloudinary + MySQL
+  const handleFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || isUploadingPhoto) return;
 
-  // Upload Selected Photo directly to Cloudinary & MySQL without requiring other edits
-  const handleUploadPendingPhoto = async () => {
-    if (!pendingPhotoFile || isUploadingPhoto || isSavingSection) return;
+    const validation = await validatePhotoFile(file);
+    if (!validation.valid) {
+      toast.error(validation.error);
+      return;
+    }
+
     try {
       setIsUploadingPhoto(true);
       const formData = new FormData();
-      formData.append("file", pendingPhotoFile, "profile-photo.jpg");
+      formData.append("file", file, file.name || "profile-photo.jpg");
 
       const uploadRes = await fetch("/api/student/photo", {
         method: "POST",
@@ -265,20 +246,12 @@ export default function StudentProfilePage() {
       }
 
       syncUploadedPhoto(uploadJson.url);
-      setPendingPhotoFile(null);
-      setPendingPhotoPreview(null);
-      toast.success("Profile photo uploaded successfully!");
+      toast.success("Profile photo updated successfully!");
     } catch (err) {
       toast.error(err.message || "Failed to upload profile photo.");
     } finally {
       setIsUploadingPhoto(false);
     }
-  };
-
-  const handleCancelPendingPhoto = () => {
-    if (isUploadingPhoto) return;
-    setPendingPhotoFile(null);
-    setPendingPhotoPreview(null);
   };
 
   // Jump to specific field from completion modal
@@ -350,25 +323,7 @@ export default function StudentProfilePage() {
         return;
       }
 
-      let finalPhotoUrl = profile?.photo || profile?.photoDataUrl || null;
-
-      if (pendingPhotoFile) {
-        setIsUploadingPhoto(true);
-        const formData = new FormData();
-        formData.append("file", pendingPhotoFile);
-        formData.append("studentId", studentId);
-
-        const uploadRes = await fetch("/api/student/photo", {
-          method: "POST",
-          body: formData,
-        });
-
-        const uploadJson = await uploadRes.json();
-        if (!uploadRes.ok || !uploadJson.ok) {
-          throw new Error(uploadJson.message || "Failed to upload profile photo.");
-        }
-        finalPhotoUrl = uploadJson.url;
-      }
+      const finalPhotoUrl = uploadedPhotoOverride || profile?.photo || profile?.photoDataUrl || null;
 
       const patch = {
         name: cleanName,
@@ -390,8 +345,6 @@ export default function StudentProfilePage() {
       if (finalPhotoUrl) {
         syncUploadedPhoto(finalPhotoUrl);
       }
-      setPendingPhotoFile(null);
-      setPendingPhotoPreview(null);
       setIsEditingProfile(false);
       toast.success("Student profile updated successfully!");
     } catch (err) {
@@ -417,8 +370,6 @@ export default function StudentProfilePage() {
         address: profile.address || "",
       });
     }
-    setPendingPhotoFile(null);
-    setPendingPhotoPreview(null);
     setIsEditingProfile(false);
   };
 
@@ -536,7 +487,7 @@ export default function StudentProfilePage() {
   const studentUid = profile?.studentId || user?.studentId || studentId;
   const studentInitials = useMemo(() => getInitials(studentName), [studentName]);
   const activePhoto =
-    pendingPhotoPreview ||
+    uploadedPhotoOverride ||
     profile?.photo ||
     profile?.photoDataUrl ||
     "";
@@ -645,107 +596,79 @@ export default function StudentProfilePage() {
           {/* ===================================================== */}
           {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
-          <div className="flex flex-col items-center justify-center shrink-0 w-24 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center gap-2">
-            <div
-              role="button"
-              tabIndex={0}
-              data-testid="student-profile-photo-trigger"
-              className={cn(
-                "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group cursor-pointer",
-                isUploadingPhoto && "opacity-70 cursor-wait"
-              )}
-              onClick={() => {
-                if (!isUploadingPhoto) {
-                  fileInputRef.current?.click();
-                }
-              }}
-              onKeyDown={(e) => {
-                if ((e.key === "Enter" || e.key === " ") && !isUploadingPhoto) {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              title="Click to change profile photo"
-            >
-              {hasPhoto ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={activePhoto}
-                  alt={formattedDisplayName}
-                  onError={() => setPhotoLoadError(true)}
-                  className="w-full h-full object-cover object-center"
-                />
-              ) : (
-                <div
-                  data-testid="student-initials-fallback"
-                  className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
-                >
-                  {studentInitials}
-                </div>
-              )}
-
-              {pendingPhotoPreview && (
-                <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9px] sm:text-xs font-extrabold bg-primary text-white shadow border border-white animate-pulse">
-                  Preview
-                </span>
-              )}
-
-              {/* Camera Overlay on hover or edit mode */}
+          <div className="flex flex-col items-center justify-center shrink-0 w-20 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
+            <div className="relative">
               <div
+                role="button"
+                tabIndex={0}
+                data-testid="student-profile-photo-trigger"
                 className={cn(
-                  "absolute inset-0 bg-black/35 flex items-center justify-center transition-opacity",
-                  isEditingProfile ? "opacity-90 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                  "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group cursor-pointer",
+                  isUploadingPhoto && "opacity-75 cursor-wait"
                 )}
+                onClick={() => {
+                  if (!isUploadingPhoto) {
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === "Enter" || e.key === " ") && !isUploadingPhoto) {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                title="Click to update profile photo"
               >
-                <Camera className="w-6 h-6 sm:w-8 sm:h-8 text-white drop-shadow" />
-              </div>
-            </div>
+                {hasPhoto ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activePhoto}
+                    alt={formattedDisplayName}
+                    onError={() => setPhotoLoadError(true)}
+                    className="w-full h-full object-cover object-center"
+                  />
+                ) : (
+                  <div
+                    data-testid="student-initials-fallback"
+                    className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
+                  >
+                    {studentInitials}
+                  </div>
+                )}
 
-            {/* Direct Photo Edit / Upload / Cancel Actions */}
-            {pendingPhotoFile ? (
-              <div className="flex flex-wrap items-center justify-center gap-1.5 w-full">
-                <button
-                  type="button"
-                  data-testid="upload-profile-photo-btn"
-                  onClick={handleUploadPendingPhoto}
-                  disabled={isUploadingPhoto}
-                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white hover:bg-primary-hover text-[11px] sm:text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
-                >
-                  {isUploadingPhoto ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Uploading...
-                    </>
-                  ) : (
-                    "Upload"
-                  )}
-                </button>
-                <button
-                  type="button"
-                  data-testid="cancel-profile-photo-btn"
-                  onClick={handleCancelPendingPhoto}
-                  disabled={isUploadingPhoto}
-                  className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-[11px] sm:text-xs font-semibold transition cursor-pointer disabled:opacity-60"
-                >
-                  Cancel
-                </button>
+                {/* Uploading / Hover Overlay */}
+                {isUploadingPhoto ? (
+                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
+                  </div>
+                ) : (
+                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                    <Pencil className="w-5 h-5 sm:w-7 sm:h-7 text-white drop-shadow" />
+                  </div>
+                )}
               </div>
-            ) : (
+
+              {/* Pencil Edit Icon Badge */}
               <button
                 type="button"
-                data-testid="edit-profile-photo-btn"
+                data-testid="edit-profile-photo-pencil"
                 onClick={() => {
                   if (!isUploadingPhoto) {
                     fileInputRef.current?.click();
                   }
                 }}
                 disabled={isUploadingPhoto}
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] sm:text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                aria-label="Edit profile photo"
+                title="Edit profile photo"
+                className="absolute bottom-0 right-0 sm:bottom-2 sm:right-2 w-7 h-7 sm:w-10 sm:h-10 rounded-full bg-primary text-white hover:bg-primary-hover border-2 border-white shadow-md flex items-center justify-center transition cursor-pointer disabled:opacity-60"
               >
-                <Camera className="w-3 h-3 text-primary" />
-                {hasPhoto ? "Change Photo" : "Edit Photo"}
+                {isUploadingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" />
+                ) : (
+                  <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
               </button>
-            )}
+            </div>
 
             {/* Hidden file input */}
             <input
@@ -1566,18 +1489,6 @@ export default function StudentProfilePage() {
             </div>
           </div>
         </Modal>
-      )}
-
-      {/* ========================================================= */}
-      {/* PHOTO CROP MODAL                                          */}
-      {/* ========================================================= */}
-      {showCropModal && selectedCropFile && (
-        <ProfilePhotoCropModal
-          isOpen={showCropModal}
-          onClose={() => setShowCropModal(false)}
-          file={selectedCropFile}
-          onConfirm={handleConfirmCrop}
-        />
       )}
     </div>
   );
