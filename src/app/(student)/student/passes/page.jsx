@@ -379,7 +379,7 @@ export default function StudentPassesPage() {
   const groupedByMonth = useMemo(() => {
     const groups = {};
     filteredPasses.forEach((pass) => {
-      const date = new Date(pass.departureTime || pass.fromTime || pass.appliedAt || Date.now());
+      const date = new Date(pass.departureTime || pass.fromTime || pass.appliedAt || 0);
       const monthYear = date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
       if (!groups[monthYear]) groups[monthYear] = [];
       groups[monthYear].push(pass);

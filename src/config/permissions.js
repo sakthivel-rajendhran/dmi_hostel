@@ -122,10 +122,12 @@ export function canAll(userOrRole, permissions = []) {
   return permissions.every((p) => can(userOrRole, p));
 }
 
-export default {
+const permissionsModule = {
   PERMISSIONS,
   ROLE_PERMISSIONS,
   can,
   canAny,
   canAll,
 };
+
+export default permissionsModule;

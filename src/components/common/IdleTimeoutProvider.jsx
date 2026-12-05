@@ -18,7 +18,7 @@ export function IdleTimeoutProvider({ children }) {
   const [showWarning, setShowWarning] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(WARNING_SECONDS);
 
-  const lastActivityRef = useRef(Date.now());
+  const lastActivityRef = useRef(0);
   const timerRef = useRef(null);
   const countdownRef = useRef(null);
 
@@ -38,8 +38,12 @@ export function IdleTimeoutProvider({ children }) {
   }, [showWarning]);
 
   useEffect(() => {
+    lastActivityRef.current = Date.now();
     if (!user || isExempt) {
-      if (showWarning) setShowWarning(false);
+      if (showWarning) {
+        const timer = setTimeout(() => setShowWarning(false), 0);
+        return () => clearTimeout(timer);
+      }
       return;
     }
 

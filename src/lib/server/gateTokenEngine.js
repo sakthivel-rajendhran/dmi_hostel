@@ -344,7 +344,9 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
   };
 }
 
-export default {
+const gateTokenEngine = {
   generateDynamicGateQr,
   verifyGateToken,
 };
+
+export default gateTokenEngine;

@@ -50,12 +50,15 @@ export function KioskShell({ children, gateName = "Main Campus Gate" }) {
   // Online / Offline monitor
   useEffect(() => {
     if (typeof window !== "undefined") {
-      setIsOnline(navigator.onLine);
+      const initTimer = setTimeout(() => {
+        setIsOnline(navigator.onLine);
+      }, 0);
       const handleOnline = () => setIsOnline(true);
       const handleOffline = () => setIsOnline(false);
       window.addEventListener("online", handleOnline);
       window.addEventListener("offline", handleOffline);
       return () => {
+        clearTimeout(initTimer);
         window.removeEventListener("online", handleOnline);
         window.removeEventListener("offline", handleOffline);
       };

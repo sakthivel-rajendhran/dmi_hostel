@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db/mysql.js";
+import { query, getPool } from "@/lib/db/mysql.js";
 import { calculateProfileCompletion, parseAcademicYear } from "@/lib/utils/profileCompletion.js";
+import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { resolveStudentHostel } from "@/lib/auth/wardenSession.js";
+import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 
 /**
  * Helper to format student profile database record into API response format
@@ -144,6 +147,7 @@ export async function PUT(request) {
 
     // Role Guard: Wardens and correspondents have read-only access to student profiles
     let callerRole = (request.headers.get("x-user-role") || body.callerRole || "").toLowerCase();
+    let sessionStudentId = null;
     const sessionCookie = request.cookies.get("dmi_session")?.value;
     if (sessionCookie) {
       try {
@@ -151,7 +155,10 @@ export async function PUT(request) {
         if (sessionUser?.role) {
           callerRole = sessionUser.role.toLowerCase();
         }
-      } catch (e) {}
+        if (callerRole === "student") {
+          sessionStudentId = String(sessionUser.studentId || sessionUser.id || "").trim();
+        }
+      } catch {}
     }
 
     if (callerRole === "warden" || callerRole === "correspondent") {
@@ -161,12 +168,14 @@ export async function PUT(request) {
       );
     }
 
-    const cleanId = String(studentId).trim();
+    const cleanId = sessionStudentId || String(studentId).trim();
 
     // Verify student exists and account is approved
     const checkRows = await query(
       `SELECT
          s.id, s.student_id, s.department, s.year as existing_year,
+         s.room_number as existing_room_number, s.hostel_type, s.gender,
+         COALESCE(s.hostel_occupancy_status, 'ACTIVE') AS hostel_occupancy_status,
          s.phone as existing_phone, s.guardian_phone as existing_guardian_phone,
          COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
          u.status
@@ -181,6 +190,17 @@ export async function PUT(request) {
     }
 
     const matchedStudent = checkRows[0];
+    if (
+      sessionStudentId &&
+      studentId &&
+      String(studentId).trim() !== matchedStudent.id &&
+      String(studentId).trim() !== matchedStudent.student_id
+    ) {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized: You cannot modify another student's profile." },
+        { status: 403 }
+      );
+    }
     const accStatus = (matchedStudent.account_status || "").toUpperCase();
     if (accStatus !== "APPROVED" || matchedStudent.status === "Disabled") {
       return NextResponse.json({ ok: false, code: "FORBIDDEN", message: "Account not approved or disabled." }, { status: 403 });
@@ -304,6 +324,90 @@ export async function PUT(request) {
     if (validatedYear !== undefined) {
       studentUpdates.push("year = ?");
       studentParams.push(validatedYear);
+    }
+
+    // Validate & authorize Room Number update if provided
+    const rawRoomInput = body.roomNumber !== undefined ? body.roomNumber : body.roomNo !== undefined ? body.roomNo : body.room;
+    if (rawRoomInput !== undefined) {
+      if (String(matchedStudent.hostel_occupancy_status || "ACTIVE").toUpperCase() === "VACATED") {
+        return NextResponse.json(
+          { ok: false, code: "HOSTEL_VACATED", message: "Vacated students cannot update their room number." },
+          { status: 403 }
+        );
+      }
+
+      const cleanRoom = String(rawRoomInput || "").trim().toUpperCase();
+      if (!cleanRoom || !/^[A-Z0-9-]{1,20}$/.test(cleanRoom)) {
+        return NextResponse.json(
+          { ok: false, code: "INVALID_ROOM", message: "Enter a valid room number (1–20 alphanumeric characters or hyphens)." },
+          { status: 400 }
+        );
+      }
+
+      const existingRoom = String(matchedStudent.existing_room_number || "").trim().toUpperCase();
+      if (cleanRoom !== existingRoom) {
+        const { policies } = await getHostelPolicies();
+        if (policies.student_room_editing_enabled === false) {
+          return NextResponse.json(
+            { ok: false, code: "POLICY_DISABLED", message: "Student room editing is currently disabled by hostel policy." },
+            { status: 403 }
+          );
+        }
+        const roomCapacity = Number(policies.max_room_capacity || WORKFLOW_CONFIG.roomCapacity || 4);
+        const myHostel = resolveStudentHostel(matchedStudent);
+        const conn = await getPool().getConnection();
+        try {
+          await conn.beginTransaction();
+          const [occupants] = await conn.execute(
+            `SELECT id, student_id, hostel_type, gender
+             FROM students
+             WHERE UPPER(room_number) = ?
+               AND COALESCE(hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'
+               AND id != ?
+               AND COALESCE(student_id, '') != ?
+             FOR UPDATE`,
+            [cleanRoom, matchedStudent.id, matchedStudent.student_id || matchedStudent.id]
+          );
+
+          for (const occ of occupants || []) {
+            const occHostel = resolveStudentHostel(occ);
+            if (
+              (myHostel === "BOYS" || myHostel === "GIRLS") &&
+              (occHostel === "BOYS" || occHostel === "GIRLS") &&
+              occHostel !== myHostel
+            ) {
+              await conn.rollback();
+              return NextResponse.json(
+                { ok: false, code: "HOSTEL_MISMATCH", message: `Room ${cleanRoom} belongs to the ${occHostel === "BOYS" ? "Boys" : "Girls"} Hostel.` },
+                { status: 403 }
+              );
+            }
+          }
+
+          if ((occupants || []).length >= roomCapacity) {
+            await conn.rollback();
+            return NextResponse.json(
+              {
+                ok: false,
+                code: "ROOM_FULL",
+                message: `Room ${cleanRoom} is already at full capacity (${roomCapacity}/${roomCapacity} beds occupied).`,
+              },
+              { status: 409 }
+            );
+          }
+
+          await conn.execute(
+            `UPDATE students SET room_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR student_id = ?`,
+            [cleanRoom, matchedStudent.id, matchedStudent.student_id]
+          );
+          await conn.commit();
+        } catch (roomTxErr) {
+          await conn.rollback();
+          throw roomTxErr;
+        } finally {
+          conn.release();
+        }
+      }
     }
 
     for (const [prop, col] of Object.entries(fieldMap)) {

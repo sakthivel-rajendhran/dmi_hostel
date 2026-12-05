@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 
-// Student ID Regex Schema (Supports new CSE0401 and legacy CSE-3-001)
+// Student ID Regex Schema (Supports CSE0401/MECH0303/CSE04100 and legacy CSE01/CSE-3-001)
 export const studentIdSchema = z
   .string()
   .trim()
   .min(1, "Student ID is required")
   .regex(
-    /(^[A-Z&]{2,6}[0-9]{2}[0-9]{2,}$)|(^[A-Z&]{2,6}-[1-4]-\d{3}$)/,
-    "Use format DEPT-YEAR-SEQ (e.g. CSE0401 or CSE-4-001)"
+    /(^[A-Z&]{2,6}\d{2,}$)|(^[A-Z&]{2,6}-[1-4]-\d{3}$)/,
+    "Use format DEPT-YEAR-SEQ (e.g. CSE0401, MECH0303)"
   );
 
 // Gmail / Official Staff Email Schema
@@ -492,7 +492,7 @@ export const forceChangePasswordSchema = z
     path: ["newPassword"],
   });
 
-export default {
+const validatorsModule = {
   studentIdSchema,
   gmailSchema,
   nameSchema,
@@ -521,3 +521,5 @@ export default {
   resetPasswordSchema,
   forceChangePasswordSchema,
 };
+
+export default validatorsModule;

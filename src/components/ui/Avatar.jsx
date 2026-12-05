@@ -21,10 +21,12 @@ export function Avatar({
   className = "",
 }) {
   const [imgError, setImgError] = React.useState(false);
+  const [prevSrc, setPrevSrc] = React.useState(src);
 
-  React.useEffect(() => {
+  if (src !== prevSrc) {
+    setPrevSrc(src);
     setImgError(false);
-  }, [src]);
+  }
 
   const initials = getInitials(name);
   const isImgUrl =

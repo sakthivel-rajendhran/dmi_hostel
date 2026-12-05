@@ -3,43 +3,47 @@ import { query } from "@/lib/db/mysql.js";
 import { getMovementStatus } from "@/lib/utils/movementStatus.js";
 import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
 import { resolveParentContact } from "@/lib/utils/contactResolution.js";
+import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
+import { getActiveFallbackPolicy } from "@/lib/server/fallbackPolicy.js";
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const clientStudentId = searchParams.get("studentId") || searchParams.get("student_id");
-    const roleParam = (searchParams.get("role") || "").toLowerCase();
     const department = searchParams.get("department") || searchParams.get("dept");
     const status = searchParams.get("status");
     const type = searchParams.get("type");
     const includeAllTypes = searchParams.get("includeAllTypes") === "1";
     const search = (searchParams.get("search") || "").toLowerCase().trim();
 
-    // Check server session cookie
+    // Check server session cookie (strictly required)
     let sessionUser = null;
     const sessionCookie = request.cookies.get("dmi_session")?.value;
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
-    const effectiveRole = sessionUser?.role ? sessionUser.role.toLowerCase() : roleParam;
-    const effectiveUserId = sessionUser?.id || "";
+    if (!sessionUser?.id || !sessionUser?.role) {
+      return NextResponse.json(
+        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const effectiveRole = String(sessionUser.role).toLowerCase();
+    const effectiveUserId = String(sessionUser.id).trim();
 
     const whereClauses = [];
     const params = [];
 
     // 1. Authenticated Student Scoping
     if (effectiveRole === "student") {
-      const authStudentId = sessionUser?.studentId || sessionUser?.id || clientStudentId;
+      const authStudentId = sessionUser.studentId || sessionUser.id;
       if (authStudentId) {
         whereClauses.push("(o.student_id = ? OR s.id = ? OR s.student_id = ?)");
         params.push(authStudentId, authStudentId, authStudentId);
       }
-    } else if (clientStudentId && !effectiveRole) {
-      whereClauses.push("(o.student_id = ? OR s.id = ? OR s.student_id = ?)");
-      params.push(clientStudentId, clientStudentId, clientStudentId);
     }
 
     // 2. Staff Scoping
@@ -68,16 +72,12 @@ export async function GET(request) {
       }
     }
 
-    // 3. HOD Scoping
+    // 3. HOD Scoping (HOD sees all department Home Passes, even when Staff is still Pending)
     if (effectiveRole === "hod") {
       if (!includeAllTypes) {
         whereClauses.push("o.type = 'Home Pass'");
-
-        // Sequential Queue Requirement: HOD only sees passes recommended by Staff (or already acted on by HOD)
         if (status && status.toLowerCase() === "pending") {
-          whereClauses.push("o.staff_approval_status = 'APPROVED' AND o.hod_approval_status = 'PENDING'");
-        } else {
-          whereClauses.push("(o.staff_approval_status = 'APPROVED' OR o.hod_approval_status IN ('APPROVED', 'REJECTED'))");
+          whereClauses.push("o.status = 'pending' AND COALESCE(o.hod_approval_status, 'PENDING') = 'PENDING'");
         }
       }
 
@@ -101,8 +101,25 @@ export async function GET(request) {
       }
     }
 
-    // 4. Warden / Admin Scoping
+    // 4. Warden / Admin Scoping (Enforces Boys/Girls hostel isolation server-side)
     if (effectiveRole === "warden" || effectiveRole === "admin") {
+      if (effectiveRole === "warden" && effectiveUserId) {
+        const wRows = await query(
+          `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+          [effectiveUserId]
+        );
+        const wardenScope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+        if (wardenScope === "BOYS") {
+          whereClauses.push(
+            "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
+          );
+        } else if (wardenScope === "GIRLS") {
+          whereClauses.push(
+            "(UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))"
+          );
+        }
+      }
+
       if (department && department !== "all") {
         const norm = normalizeDepartment(department);
         whereClauses.push("(s.department = ? OR o.department = ?)");
@@ -116,12 +133,8 @@ export async function GET(request) {
       if (effectiveRole !== "hod") {
         if (s === "pending") {
           if (effectiveRole === "warden" || effectiveRole === "admin") {
-            // Warden pending list shows:
-            // 1. Local passes pending
-            // 2. Home passes forwarded by HOD (PENDING_WARDEN / recommended)
-            whereClauses.push(
-              "((o.type != 'Home Pass' AND o.status = 'pending') OR (o.type = 'Home Pass' AND (o.overall_status = 'PENDING_WARDEN' OR o.status = 'recommended')))"
-            );
+            // Warden has complete immediate visibility of all pending/in-review requests
+            whereClauses.push("o.status IN ('pending', 'recommended')");
           } else {
             whereClauses.push("o.status IN ('pending', 'recommended')");
           }
@@ -141,6 +154,20 @@ export async function GET(request) {
       whereClauses.push("o.type LIKE ?");
       params.push(`%${type}%`);
     }
+
+    if (search) {
+      const like = `%${search}%`;
+      whereClauses.push(
+        "(LOWER(o.id) LIKE ? OR LOWER(COALESCE(o.pass_number, '')) LIKE ? OR LOWER(COALESCE(s.name, o.student_name, '')) LIKE ? OR LOWER(o.student_id) LIKE ? OR LOWER(COALESCE(s.reg_no, '')) LIKE ? OR LOWER(COALESCE(s.room_number, o.room_number, '')) LIKE ? OR LOWER(COALESCE(o.destination, '')) LIKE ? OR LOWER(COALESCE(o.reason, '')) LIKE ?)"
+      );
+      params.push(like, like, like, like, like, like, like, like);
+    }
+
+    const pageParam = Number(searchParams.get("page") || 0);
+    const limitParam = Number(searchParams.get("limit") || 0);
+    const usePagination = Number.isInteger(pageParam) && pageParam > 0 && Number.isInteger(limitParam) && limitParam > 0;
+    const safeLimit = usePagination ? Math.min(limitParam, 200) : 0;
+    const safeOffset = usePagination ? (pageParam - 1) * safeLimit : 0;
 
     const whereSQL = whereClauses.length ? "WHERE " + whereClauses.join(" AND ") : "";
 
@@ -162,29 +189,29 @@ export async function GET(request) {
         s.mother_name,
         s.mother_phone,
         s.photo_url AS student_photo,
-        EXISTS(SELECT 1 FROM student_photos sp WHERE sp.student_id = o.student_id OR sp.student_id = s.student_id OR sp.user_id = o.student_id) AS has_photo_blob,
-        (SELECT sl.gate_id FROM security_logs sl WHERE (sl.pass_id = o.id OR sl.pass_id = o.pass_number) ORDER BY sl.timestamp DESC LIMIT 1) AS last_gate_id
+        IF(sp_idx.has_photo IS NOT NULL, 1, 0) AS has_photo_blob,
+        sl_latest.gate_id AS last_gate_id
       FROM outpasses o
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
+      LEFT JOIN (
+        SELECT DISTINCT student_id, 1 AS has_photo FROM student_photos
+      ) sp_idx ON sp_idx.student_id = o.student_id OR sp_idx.student_id = s.student_id
+      LEFT JOIN (
+        SELECT sl1.pass_id, sl1.gate_id
+        FROM security_logs sl1
+        INNER JOIN (
+          SELECT pass_id, MAX(timestamp) AS max_ts
+          FROM security_logs
+          GROUP BY pass_id
+        ) slm ON slm.pass_id = sl1.pass_id AND slm.max_ts = sl1.timestamp
+      ) sl_latest ON sl_latest.pass_id = o.id
       ${whereSQL}
       ORDER BY o.emergency DESC, o.created_at DESC
+      ${usePagination ? "LIMIT ? OFFSET ?" : ""}
     `;
 
-    let rows = await query(sql, params);
-
-    // Search filter
-    if (search) {
-      rows = rows.filter((r) =>
-        (r.id || "").toLowerCase().includes(search) ||
-        (r.pass_number || "").toLowerCase().includes(search) ||
-        (r.student_name || "").toLowerCase().includes(search) ||
-        (r.student_id || "").toLowerCase().includes(search) ||
-        (r.reg_no || "").toLowerCase().includes(search) ||
-        (r.room_number || "").toLowerCase().includes(search) ||
-        (r.destination || "").toLowerCase().includes(search) ||
-        (r.reason || "").toLowerCase().includes(search)
-      );
-    }
+    const queryParams = usePagination ? [...params, safeLimit, safeOffset] : params;
+    const rows = await query(sql, queryParams);
 
     const data = rows.map((r) => {
       const isHome = (r.type || "").toLowerCase().includes("home");
@@ -322,9 +349,11 @@ export async function GET(request) {
       };
     });
 
+    const fallbackPolicy = await getActiveFallbackPolicy();
     return NextResponse.json({
       ok: true,
       data,
+      fallbackPolicy,
       total: data.length,
     });
   } catch (err) {

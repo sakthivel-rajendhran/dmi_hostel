@@ -42,7 +42,13 @@ export function NotificationBell({ className = "" }) {
     if (!notif.read && notif.id) {
       markSingle.mutate(notif.id);
     }
-    if (notif.passId) {
+    if (notif.type?.startsWith("complaint_") && notif.passId) {
+      if (user?.role === "warden") {
+        router.push(`/warden/complaints?id=${notif.passId}`);
+      } else if (user?.role === "student") {
+        router.push(`/student/complaints?id=${notif.passId}`);
+      }
+    } else if (notif.passId) {
       router.push(`/student/passes/${notif.passId}`);
     } else if (user?.role === "student") {
       router.push("/student/notifications");

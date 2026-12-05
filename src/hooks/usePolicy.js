@@ -13,7 +13,9 @@ export function usePolicy() {
 
   useEffect(() => {
     // Initial sync
-    setPolicy(getPolicy());
+    const initTimer = setTimeout(() => {
+      setPolicy(getPolicy());
+    }, 0);
 
     // Listen to custom intra-tab events
     const handlePolicyChange = (e) => {
@@ -35,6 +37,7 @@ export function usePolicy() {
     window.addEventListener("storage", handleStorageChange);
 
     return () => {
+      clearTimeout(initTimer);
       window.removeEventListener("dmi-policy-change", handlePolicyChange);
       window.removeEventListener("storage", handleStorageChange);
     };

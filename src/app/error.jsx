@@ -6,17 +6,15 @@ import { AlertTriangle, RefreshCw, Home, Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/Button.jsx";
 
 export default function GlobalError({ error, reset }) {
-  const [errorId, setErrorId] = useState("");
+  const [errorId] = useState(
+    () => `ERR-DMI-${Math.random().toString(36).substring(2, 8).toUpperCase()}`
+  );
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    // Generate deterministic client error tracking ID
-    const id = `ERR-DMI-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    setErrorId(id);
-
-    // TODO(BACKEND): Sentry.captureException(error, { extra: { errorId: id } });
-    console.error(`[${id}] Global application error:`, error);
-  }, [error]);
+    // TODO(BACKEND): Sentry.captureException(error, { extra: { errorId } });
+    console.error(`[${errorId}] Global application error:`, error);
+  }, [error, errorId]);
 
   const handleCopyId = () => {
     if (!errorId) return;

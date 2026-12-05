@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
+import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 
 export const dynamic = "force-dynamic";
 
@@ -38,22 +39,38 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate Student from Session Cookie
+    // 1. Authenticate Student strictly from server-side Session Cookie
     let sessionUser = null;
     const sessionCookie = request.cookies.get("dmi_session")?.value;
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
-    const authStudentId = sessionUser?.studentId || sessionUser?.id || body.studentId || body.student_id;
-    if (!authStudentId) {
+    if (!sessionUser?.id) {
       return NextResponse.json(
         { ok: false, code: "UNAUTHENTICATED", message: "You must be authenticated as a student to submit gate movement." },
         { status: 401 }
       );
     }
+    if (String(sessionUser.role || "").toLowerCase() !== "student") {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Forbidden: Only students can record gate movement." },
+        { status: 403 }
+      );
+    }
+
+    const authStudentId = String(sessionUser.studentId || sessionUser.id).trim();
+
+    const { policies } = await getHostelPolicies();
+    if (policies.qr_gate_verification_enabled === false || policies.out_in_movement_tracking_enabled === false) {
+      return NextResponse.json(
+        { ok: false, code: "POLICY_DISABLED", message: "Gate QR movement tracking is currently disabled by hostel policy." },
+        { status: 403 }
+      );
+    }
+    const debounceSeconds = Math.max(5, Math.min(120, Number(policies.duplicate_scan_debounce_seconds || 10)));
 
     // 2. Cryptographic Token Verification
     const expectedGate = (body.gateId || "MAIN").toUpperCase();
@@ -73,14 +90,14 @@ export async function POST(request) {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
-    // 4. Anti-duplicate 10-second debounce check within transaction
+    // 4. Anti-duplicate debounce check within transaction
     const [recentScans] = await conn.execute(
       `SELECT id, action, timestamp 
        FROM security_logs 
        WHERE student_id = ? AND pass_id = ? AND action = ? 
-         AND timestamp > DATE_SUB(NOW(), INTERVAL 10 SECOND)
+         AND timestamp > DATE_SUB(NOW(), INTERVAL ? SECOND)
        LIMIT 1`,
-      [authStudentId, passId, normalizedAction === "OUT" ? "EXIT" : "ENTRY"]
+      [authStudentId, passId, normalizedAction === "OUT" ? "EXIT" : "ENTRY", debounceSeconds]
     );
 
     if (recentScans && recentScans.length > 0) {
@@ -356,7 +373,7 @@ export async function POST(request) {
     if (conn) {
       try {
         await conn.rollback();
-      } catch (e) {}
+      } catch {}
     }
     console.error("[API gate movement] Error:", err);
     return NextResponse.json(
@@ -367,7 +384,7 @@ export async function POST(request) {
     if (conn) {
       try {
         conn.release();
-      } catch (e) {}
+      } catch {}
     }
   }
 }

@@ -42,18 +42,6 @@ export default function StudentLettersPage() {
   const { policy } = usePolicy();
 
   // If module is disabled, show clean message
-  if (!policy?.studentLetters?.enabled) {
-    return (
-      <div className="p-12 text-center space-y-3">
-        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
-        <h2 className="text-lg font-bold text-text-dark dark:text-white">Special Letters Module Inactive</h2>
-        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
-          The institutional letters approval feature is currently deactivated in the hostel policy.
-        </p>
-      </div>
-    );
-  }
-
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [selectedLetter, setSelectedLetter] = useState(null);
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
@@ -78,6 +66,18 @@ export default function StudentLettersPage() {
 
   const submitMutation = useSubmitLetter();
   const withdrawMutation = useWithdrawLetter();
+
+  if (!policy?.studentLetters?.enabled) {
+    return (
+      <div className="p-12 text-center space-y-3">
+        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
+        <h2 className="text-lg font-bold text-text-dark dark:text-white">Special Letters Module Inactive</h2>
+        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
+          The institutional letters approval feature is currently deactivated in the hostel policy.
+        </p>
+      </div>
+    );
+  }
 
   const handleFileSelect = (selectedFile) => {
     setFileError("");

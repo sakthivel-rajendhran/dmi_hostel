@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 import { allocateNextStudentId } from "@/lib/utils/student-id.js";
-import { computeBatch, getFloorForRoom } from "@/lib/validators.js";
+import { getFloorForRoom } from "@/lib/validators.js";
 
 export async function POST(request) {
   try {
@@ -119,7 +119,7 @@ export async function POST(request) {
       });
 
       if (photoBuffer) {
-        photoUrl = `/api/student/profile/photo?studentId=${studentId}`;
+        photoUrl = `/api/student/profile/photo?studentId=${encodeURIComponent(studentId)}&v=${Date.now()}`;
       }
 
       // Save User Record into MySQL with PENDING_WARDEN status

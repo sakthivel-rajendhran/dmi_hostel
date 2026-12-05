@@ -68,7 +68,10 @@ export function AuthGuard({ allowedRoles = [], children }) {
       }
     }
 
-    setAuthorized(true);
+    const authTimer = setTimeout(() => {
+      setAuthorized(true);
+    }, 0);
+    return () => clearTimeout(authTimer);
   }, [session, role, loading, allowedRoles, router]);
 
   if (loading || !authorized) {

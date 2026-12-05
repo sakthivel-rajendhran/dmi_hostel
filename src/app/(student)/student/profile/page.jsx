@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import {
@@ -125,7 +125,7 @@ export default function StudentProfilePage() {
     register,
     handleSubmit,
     reset,
-    watch,
+    control,
     formState: { isSubmitting, isDirty, errors },
   } = useForm({
     resolver: zodResolver(studentProfileSchema),
@@ -133,6 +133,7 @@ export default function StudentProfilePage() {
     defaultValues: {
       name: "",
       year: "",
+      roomNumber: "",
       phone: "",
       dob: "",
       bloodGroup: "",
@@ -152,6 +153,7 @@ export default function StudentProfilePage() {
       reset({
         name: profile.name || user?.name || "",
         year: profile.year ? String(profile.year) : "",
+        roomNumber: profile.roomNumber || profile.room || profile.roomNo || "",
         phone: profile.phone || "",
         dob: profile.dob || "",
         bloodGroup: profile.bloodGroup || "",
@@ -167,7 +169,7 @@ export default function StudentProfilePage() {
   }, [profile, user, reset]);
 
   // Form values watcher for real-time local completion calculation
-  const watchedValues = watch();
+  const watchedValues = useWatch({ control });
 
   // 12-Field Profile Completion Calculation from saved MySQL database record
   const completionStats = useMemo(() => {
@@ -276,6 +278,13 @@ export default function StudentProfilePage() {
         return;
       }
 
+      const cleanRoomNumber = watchedValues.roomNumber ? String(watchedValues.roomNumber).trim().toUpperCase() : "";
+      if (!cleanRoomNumber || !/^[A-Z0-9-]{1,20}$/.test(cleanRoomNumber)) {
+        toast.error("Enter a valid Room Number (1–20 alphanumeric characters or hyphens).");
+        setIsSavingSection(null);
+        return;
+      }
+
       let finalPhotoUrl = profile?.photo || profile?.photoDataUrl || null;
 
       if (pendingPhotoFile) {
@@ -299,6 +308,7 @@ export default function StudentProfilePage() {
       const patch = {
         name: cleanName,
         year: selectedYear,
+        roomNumber: cleanRoomNumber,
         phone: cleanPhone,
         guardianPhone: cleanGuardianPhone,
         dob: watchedValues.dob || "",
@@ -331,6 +341,7 @@ export default function StudentProfilePage() {
         ...watchedValues,
         name: profile.name || user?.name || "",
         year: profile.year ? String(profile.year) : "",
+        roomNumber: profile.roomNumber || profile.room || profile.roomNo || "",
         phone: profile.phone || "",
         guardianPhone: profile.guardianPhone || "",
         dob: profile.dob || "",
@@ -553,17 +564,17 @@ export default function StudentProfilePage() {
       {/* ========================================================= */}
       {/* 1. STUDENT PROFILE CARD (TWO SEPARATE AREAS: PHOTO & INFO)*/}
       {/* ========================================================= */}
-      <div className="relative bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden p-4 sm:p-6 md:p-8 space-y-4">
-        {/* Responsive Layout: Vertical on Mobile (<640px), Horizontal on Tablet/Desktop (≥640px) */}
-        <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-4 sm:gap-6 md:gap-8">
+      <div className="relative bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden p-3.5 sm:p-6 md:p-8 space-y-4">
+        {/* Responsive Layout: Horizontal on Mobile (<640px) with photo left & details right; Desktop unchanged */}
+        <div className="flex flex-row items-stretch gap-3 sm:gap-6 md:gap-8">
           
           {/* ===================================================== */}
           {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
-          <div className="flex flex-col items-center justify-center shrink-0 w-32 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
+          <div className="flex flex-col items-center justify-center shrink-0 w-20 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
             <div
               className={cn(
-                "relative w-32 h-32 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group",
+                "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group",
                 isEditingProfile && "cursor-pointer"
               )}
               onClick={() => {
@@ -729,10 +740,9 @@ export default function StudentProfilePage() {
                     </label>
                     <input
                       type="text"
-                      value={roomNo}
-                      readOnly
-                      disabled
-                      className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100/80 text-slate-700 text-xs sm:text-sm font-semibold cursor-not-allowed"
+                      {...register("roomNumber")}
+                      placeholder="e.g. 204"
+                      className="w-full px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:bg-white focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/20 text-xs sm:text-sm font-semibold uppercase"
                     />
                   </div>
                   <div>
@@ -864,10 +874,10 @@ export default function StudentProfilePage() {
               /* Clean Static Digital ID-Card Display */
               <div className="space-y-2.5 sm:space-y-3.5">
                 {/* 1. Student Name - TOP with Edit Button at Top-Right of this section */}
-                <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200/80">
+                <div className="flex items-start sm:items-center justify-between gap-2 sm:gap-3 pb-2 border-b border-slate-200/80 min-w-0">
                   <h2
                     data-testid="student-display-name"
-                    className="student-display-name text-base sm:text-xl md:text-2xl font-bold text-slate-900 leading-snug break-words"
+                    className="student-display-name text-sm sm:text-xl md:text-2xl font-bold text-slate-900 leading-snug break-words min-w-0"
                   >
                     {formattedDisplayName}
                   </h2>
@@ -939,19 +949,19 @@ export default function StudentProfilePage() {
                   </div>
 
                   {/* Row 4: Register No. | D.O.B. */}
-                  <div>
+                  <div className="min-w-0">
                     <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 uppercase tracking-wider">
                       Register No.
                     </span>
-                    <span className="text-[11px] sm:text-xs md:text-sm font-semibold font-mono text-slate-800 tracking-tight whitespace-nowrap block">
+                    <span className="text-[11px] sm:text-xs md:text-sm font-semibold font-mono text-slate-800 tracking-tight break-all sm:whitespace-nowrap block">
                       {regNo}
                     </span>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 uppercase tracking-wider">
                       D.O.B.
                     </span>
-                    <span className="text-[11px] sm:text-xs md:text-sm font-semibold text-slate-800 whitespace-nowrap block">
+                    <span className="text-[11px] sm:text-xs md:text-sm font-semibold text-slate-800 break-words sm:whitespace-nowrap block">
                       {watchedValues.dob || profile?.dob || "—"}
                     </span>
                   </div>

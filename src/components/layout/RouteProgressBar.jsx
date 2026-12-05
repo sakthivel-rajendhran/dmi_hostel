@@ -8,9 +8,12 @@ export function RouteProgressBar() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    const startTimer = setTimeout(() => setLoading(true), 0);
     const timer = setTimeout(() => setLoading(false), 350);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(startTimer);
+      clearTimeout(timer);
+    };
   }, [pathname]);
 
   if (!loading) return null;

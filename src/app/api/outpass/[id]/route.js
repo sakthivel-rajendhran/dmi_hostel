@@ -234,7 +234,7 @@ export async function PATCH(request, context) {
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
     const callerRole = sessionUser?.role || body.role || "student";
@@ -388,7 +388,7 @@ export async function DELETE(request, context) {
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
     // Check pass in MySQL

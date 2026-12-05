@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { AlertTriangle, RefreshCw, Home } from "lucide-react";
 import { Button } from "@/components/ui/Button.jsx";
 
@@ -20,10 +21,6 @@ export class ErrorBoundary extends React.Component {
 
   handleReload = () => {
     window.location.reload();
-  };
-
-  handleGoHome = () => {
-    window.location.href = "/";
   };
 
   render() {
@@ -49,9 +46,13 @@ export class ErrorBoundary extends React.Component {
               <Button variant="outline" onClick={this.handleReload} leftIcon={RefreshCw}>
                 Reload Page
               </Button>
-              <Button onClick={this.handleGoHome} leftIcon={Home}>
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-primary text-white font-semibold text-sm hover:opacity-90 transition"
+              >
+                <Home className="w-4 h-4" />
                 Back to Login
-              </Button>
+              </Link>
             </div>
           </div>
         </div>

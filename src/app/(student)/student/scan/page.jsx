@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSafeSearchParams } from "@/hooks/useSafeSearchParams.js";
@@ -25,6 +25,9 @@ import {
   LogIn,
   ArrowRight,
   ShieldAlert,
+  SwitchCamera,
+  VideoOff,
+  Loader2,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth.js";
 import { useMyActivePass, useStudentPasses } from "@/hooks/queries/usePasses.js";
@@ -39,6 +42,19 @@ import { StatusChip } from "@/components/ui/StatusChip.jsx";
 import { cn } from "@/lib/utils/cn.js";
 
 const CAMERA_CONTAINER_ID = "gate-qr-html5-scanner";
+
+const SCANNER_STATUS_MESSAGES = {
+  IDLE: "Ready to scan",
+  CHECKING_LOCATION: "Verifying gate location...",
+  REQUESTING_CAMERA: "Starting camera...",
+  SCANNING: "Position the QR code inside the frame.",
+  QR_DETECTED: "QR code detected. Stopping camera...",
+  VERIFYING: "Verifying your gate pass...",
+  OUT_SUCCESS: "Campus exit recorded successfully.",
+  IN_SUCCESS: "Campus return recorded successfully.",
+  ERROR: "Unable to complete scan. Please retry.",
+  CAMERA_STOPPED: "Camera is turned off.",
+};
 
 export default function StudentGateScanPage() {
   const router = useRouter();
@@ -57,24 +73,28 @@ export default function StudentGateScanPage() {
   } = useStudentPasses(studentId);
 
   // Target pass being evaluated for gate scanning
-  let targetPass = null;
-  if (urlPassId) {
-    targetPass = studentPasses.find((p) => p.id === urlPassId || p.passNumber === urlPassId);
-  } else if (activePass?.status === PASS_STATUSES.OUT || activePass?.status === PASS_STATUSES.OVERDUE) {
-    targetPass = activePass;
-  } else {
+  const targetPass = useMemo(() => {
+    if (urlPassId) {
+      return studentPasses.find((p) => p.id === urlPassId || p.passNumber === urlPassId) || null;
+    }
+    if (activePass?.status === PASS_STATUSES.OUT || activePass?.status === PASS_STATUSES.OVERDUE) {
+      return activePass;
+    }
     const sorted = [...studentPasses].sort((a, b) => {
       const tA = new Date(a.appliedAt || a.departureTime || a.fromTime || 0).getTime();
       const tB = new Date(b.appliedAt || b.departureTime || b.fromTime || 0).getTime();
       return (isNaN(tB) ? 0 : tB) - (isNaN(tA) ? 0 : tA);
     });
-    targetPass =
+    return (
       sorted.find(
         (p) => p.status !== PASS_STATUSES.RETURNED && p.status !== PASS_STATUSES.CANCELLED
       ) ||
       sorted[0] ||
-      null;
-  }
+      null
+    );
+  }, [urlPassId, studentPasses, activePass]);
+
+  const targetPassId = targetPass?.id;
 
   // Scanner Eligibility Check from Backend
   const [eligibility, setEligibility] = useState(null);
@@ -82,7 +102,7 @@ export default function StudentGateScanPage() {
 
   const fetchEligibility = useCallback(async () => {
     try {
-      const res = await passService.getScannerEligibility(studentId, urlPassId || targetPass?.id);
+      const res = await passService.getScannerEligibility(studentId, urlPassId || targetPassId);
       if (res && res.data) {
         setEligibility(res.data);
       }
@@ -91,10 +111,13 @@ export default function StudentGateScanPage() {
     } finally {
       setIsCheckingEligibility(false);
     }
-  }, [studentId, urlPassId, targetPass?.id]);
+  }, [studentId, urlPassId, targetPassId]);
 
   useEffect(() => {
-    fetchEligibility();
+    const initTimer = setTimeout(() => {
+      fetchEligibility();
+    }, 0);
+    return () => clearTimeout(initTimer);
   }, [fetchEligibility]);
 
   // Compute exact visual workflow states
@@ -124,8 +147,10 @@ export default function StudentGateScanPage() {
     ? eligibility.canAccess
     : (scannerState === "WARDEN_APPROVED" || scannerState === "EXIT_COMPLETED");
 
-  // Scanner states: PROMPT | ACTIVE | DENIED | NO_CAMERA | UNSUPPORTED | ERROR
+  // Scanner states: PROMPT | ACTIVE | STOPPED | DENIED | NO_CAMERA | UNSUPPORTED | ERROR
   const [permissionState, setPermissionState] = useState("PROMPT");
+  const [scannerLifecycle, setScannerLifecycle] = useState("IDLE");
+  const [facingMode, setFacingMode] = useState("environment");
   const [isProcessing, setIsProcessing] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
@@ -142,36 +167,91 @@ export default function StudentGateScanPage() {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   const scannerRef = useRef(null);
+  const activeStreamsRef = useRef(new Set());
   const isStoppingRef = useRef(false);
   const isStartingRef = useRef(false);
+  const scanLockRef = useRef(false);
 
-  // Cleanup scanner cleanly
-  const stopScanner = useCallback(async () => {
-    if (scannerRef.current && !isStoppingRef.current) {
-      isStoppingRef.current = true;
+  // Release any active MediaStreamTracks (both tracked refs and DOM <video>.srcObject)
+  const releaseAllMediaStreams = useCallback(() => {
+    activeStreamsRef.current.forEach((stream) => {
       try {
-        if (scannerRef.current.isScanning) {
-          await scannerRef.current.stop();
+        if (stream && typeof stream.getTracks === "function") {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore track stop error
+            }
+          });
         }
-        await scannerRef.current.clear();
-      } catch (err) {
-        console.warn("Scanner stop cleanup error:", err);
-      } finally {
-        scannerRef.current = null;
-        isStoppingRef.current = false;
-        setTorchOn(false);
-        setHasTorch(false);
+      } catch {
+        // ignore stream cleanup error
       }
-    }
+    });
+    activeStreamsRef.current.clear();
+
+    if (typeof document === "undefined") return;
+    const container = document.getElementById(CAMERA_CONTAINER_ID);
+    if (!container) return;
+    const videos = container.querySelectorAll("video");
+    videos.forEach((video) => {
+      try {
+        const stream = video.srcObject;
+        if (stream && typeof stream.getTracks === "function") {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore track stop error
+            }
+          });
+        }
+        video.pause?.();
+        video.srcObject = null;
+        video.removeAttribute("src");
+        video.load?.();
+      } catch {
+        // ignore video cleanup error
+      }
+    });
   }, []);
 
-  // Clock tick every second
+  // Cleanup scanner cleanly and stop all hardware camera tracks
+  const stopScanner = useCallback(
+    async (nextLifecycle = null) => {
+      if (scannerRef.current && !isStoppingRef.current) {
+        isStoppingRef.current = true;
+        try {
+          if (scannerRef.current.isScanning) {
+            await scannerRef.current.stop();
+          }
+          await scannerRef.current.clear();
+        } catch (err) {
+          console.warn("Scanner stop cleanup error:", err);
+        } finally {
+          scannerRef.current = null;
+          isStoppingRef.current = false;
+          setTorchOn(false);
+          setHasTorch(false);
+        }
+      }
+      releaseAllMediaStreams();
+      if (nextLifecycle) {
+        setScannerLifecycle(nextLifecycle);
+      }
+    },
+    [releaseAllMediaStreams]
+  );
+
+  // Clock tick every second (paused while camera is actively streaming to avoid unnecessary re-renders)
   useEffect(() => {
+    if (permissionState === "ACTIVE") return;
     const timer = setInterval(() => {
       setCurrentTime(new Date());
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [permissionState]);
 
   // Stop scanner on unmount
   useEffect(() => {
@@ -183,27 +263,37 @@ export default function StudentGateScanPage() {
   // Request GPS position smoothly on mount
   useEffect(() => {
     if (typeof window === "undefined" || !("geolocation" in navigator)) return;
-    setLocatingStatus("locating");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        });
-        setLocatingStatus("ok");
-      },
-      (err) => {
-        console.warn("Geolocation skipped or denied:", err.message);
-        setLocatingStatus("denied");
-      },
-      { enableHighAccuracy: true, timeout: 6000 }
-    );
+    const gpsTimer = setTimeout(() => {
+      setLocatingStatus("locating");
+      setScannerLifecycle((prev) => (prev === "IDLE" ? "CHECKING_LOCATION" : prev));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setUserLocation({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          });
+          setLocatingStatus("ok");
+          setScannerLifecycle((prev) => (prev === "CHECKING_LOCATION" ? "IDLE" : prev));
+        },
+        (err) => {
+          console.warn("Geolocation skipped or denied:", err.message);
+          setLocatingStatus("denied");
+          setScannerLifecycle((prev) => (prev === "CHECKING_LOCATION" ? "IDLE" : prev));
+        },
+        { enableHighAccuracy: true, timeout: 6000 }
+      );
+    }, 0);
+    return () => clearTimeout(gpsTimer);
   }, []);
 
-  // Option B Step 1: Process decoded QR from camera -> Validate scan intent WITHOUT modifying DB
+  // Option B Step 1: Process decoded QR from camera -> Stop camera immediately & validate scan intent
+  const handleScanSuccessRef = useRef(null);
+  useEffect(() => {
+    handleScanSuccessRef.current = handleScanSuccess;
+  });
   const handleScanSuccess = async (qrText) => {
-    if (isProcessing) return;
+    if (scanLockRef.current || isProcessing) return;
 
     if (typeof window !== "undefined" && !navigator.onLine) {
       toast.error(
@@ -213,10 +303,12 @@ export default function StudentGateScanPage() {
       return;
     }
 
+    scanLockRef.current = true;
     setIsProcessing(true);
+    setScannerLifecycle("QR_DETECTED");
 
     try {
-      await stopScanner();
+      await stopScanner("VERIFYING");
 
       // Step 1: Pre-flight Intent check against MySQL
       const res = await gateService.checkScanIntent({
@@ -226,12 +318,12 @@ export default function StudentGateScanPage() {
       });
 
       if (res.ok) {
-        // Show Option B Confirmation UI
         setPendingMovement({
           ...res.data,
           scannedToken: qrText,
         });
         setScanResult(null);
+        setScannerLifecycle("CAMERA_STOPPED");
       } else {
         setScanResult({
           status: "DENIED",
@@ -240,9 +332,11 @@ export default function StudentGateScanPage() {
           details: res.details,
         });
         setPendingMovement(null);
+        setScannerLifecycle("ERROR");
         toast.error(res.message || "Gate scan rejected.");
       }
     } catch (err) {
+      await stopScanner("ERROR");
       setScanResult({
         status: "DENIED",
         code: "UNEXPECTED_ERROR",
@@ -252,6 +346,7 @@ export default function StudentGateScanPage() {
       toast.error("Verification failed.");
     } finally {
       setIsProcessing(false);
+      scanLockRef.current = false;
     }
   };
 
@@ -259,6 +354,8 @@ export default function StudentGateScanPage() {
   const handleConfirmMovement = async (actionToExecute) => {
     if (!pendingMovement || isSubmittingMovement) return;
     setIsSubmittingMovement(true);
+    setScannerLifecycle("VERIFYING");
+    await stopScanner();
 
     try {
       const res = await gateService.recordMovement({
@@ -269,6 +366,7 @@ export default function StudentGateScanPage() {
       });
 
       if (res.ok) {
+        setScannerLifecycle(res.data.action === "OUT" ? "OUT_SUCCESS" : "IN_SUCCESS");
         setScanResult({
           status: res.data.action, // 'OUT' or 'IN'
           data: {
@@ -300,6 +398,7 @@ export default function StudentGateScanPage() {
           toast.success("Campus return recorded successfully! Welcome back.");
         }
       } else {
+        setScannerLifecycle("ERROR");
         toast.error(res.message || "Failed to record movement.");
         setScanResult({
           status: "DENIED",
@@ -309,6 +408,7 @@ export default function StudentGateScanPage() {
         setPendingMovement(null);
       }
     } catch (err) {
+      setScannerLifecycle("ERROR");
       toast.error(err.message || "Network error while submitting movement.");
       setScanResult({
         status: "DENIED",
@@ -321,134 +421,175 @@ export default function StudentGateScanPage() {
     }
   };
 
-  // Initialize and start camera with device enumeration & fallback
-  const startScanner = useCallback(async () => {
-    if (!canAccessScanner) {
-      toast.error("Gate scanner locked. Final Warden approval is required.");
-      return;
-    }
-    if (typeof window === "undefined") return;
+  // Initialize and start camera with rear camera preference & clean stream teardown
+  const startScanner = useCallback(
+    async (overrideFacingMode = null) => {
+      if (!canAccessScanner) {
+        toast.error("Gate scanner locked. Final Warden approval is required.");
+        return;
+      }
+      if (typeof window === "undefined") return;
 
-    if (isStartingRef.current) return;
-    isStartingRef.current = true;
+      if (isStartingRef.current) return;
+      isStartingRef.current = true;
+      scanLockRef.current = false;
 
-    // Check secure context requirement (WebRTC getUserMedia requires HTTPS or localhost)
-    if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
-      setPermissionState("UNSUPPORTED");
-      isStartingRef.current = false;
-      return;
-    }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setPermissionState("UNSUPPORTED");
-      isStartingRef.current = false;
-      return;
-    }
-
-    setPermissionState("ACTIVE");
-
-    await new Promise((resolve) => setTimeout(resolve, 80));
-
-    try {
-      const { Html5Qrcode } = await import("html5-qrcode");
-
-      const container = document.getElementById(CAMERA_CONTAINER_ID);
-      if (!container) {
-        console.error("Scanner element not found in DOM.");
+      // Check secure context requirement (WebRTC getUserMedia requires HTTPS or localhost)
+      if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+        setPermissionState("UNSUPPORTED");
+        setScannerLifecycle("ERROR");
         isStartingRef.current = false;
         return;
       }
 
-      await stopScanner();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setPermissionState("UNSUPPORTED");
+        setScannerLifecycle("ERROR");
+        isStartingRef.current = false;
+        return;
+      }
 
-      const html5QrCode = new Html5Qrcode(CAMERA_CONTAINER_ID);
-      scannerRef.current = html5QrCode;
+      const targetFacing =
+        (typeof overrideFacingMode === "string" ? overrideFacingMode : null) ||
+        facingMode ||
+        "environment";
+      setPermissionState("ACTIVE");
+      setScannerLifecycle("REQUESTING_CAMERA");
 
-      const config = {
-        fps: 15,
-        qrbox: { width: 250, height: 250 },
-        aspectRatio: 1.0,
-      };
+      await new Promise((resolve) => setTimeout(resolve, 80));
 
       try {
-        await html5QrCode.start(
-          { facingMode: { exact: "environment" } },
-          config,
-          async (decodedText) => {
-            await handleScanSuccess(decodedText);
-          },
-          () => {}
-        );
-      } catch (err) {
+        const { Html5Qrcode } = await import("html5-qrcode");
+
+        const container = document.getElementById(CAMERA_CONTAINER_ID);
+        if (!container) {
+          console.error("Scanner element not found in DOM.");
+          setScannerLifecycle("ERROR");
+          isStartingRef.current = false;
+          return;
+        }
+
+        await stopScanner();
+
+        const html5QrCode = new Html5Qrcode(CAMERA_CONTAINER_ID);
+        scannerRef.current = html5QrCode;
+
+        const config = {
+          fps: 15,
+          qrbox: { width: 240, height: 240 },
+          aspectRatio: 1.0,
+        };
+
         try {
           await html5QrCode.start(
-            { facingMode: "environment" },
+            { facingMode: { exact: targetFacing } },
             config,
             async (decodedText) => {
-              await handleScanSuccess(decodedText);
+              await handleScanSuccessRef.current?.(decodedText);
             },
             () => {}
           );
-        } catch (envErr) {
-          console.warn("Environment facingMode failed, trying user camera:", envErr);
-          await html5QrCode.start(
-            { facingMode: "user" },
-            config,
-            async (decodedText) => {
-              await handleScanSuccess(decodedText);
-            },
-            () => {}
-          );
+        } catch {
+          try {
+            await html5QrCode.start(
+              { facingMode: targetFacing },
+              config,
+              async (decodedText) => {
+                await handleScanSuccessRef.current?.(decodedText);
+              },
+              () => {}
+            );
+          } catch (envErr) {
+            console.warn("Preferred facingMode failed, trying fallback camera:", envErr);
+            await html5QrCode.start(
+              { facingMode: targetFacing === "environment" ? "user" : "environment" },
+              config,
+              async (decodedText) => {
+                await handleScanSuccessRef.current?.(decodedText);
+              },
+              () => {}
+            );
+          }
         }
-      }
 
-      try {
-        const capabilities = html5QrCode.getRunningTrackCapabilities();
-        if (capabilities && "torch" in capabilities) {
-          setHasTorch(true);
+        // Track any MediaStream attached to the scanner video element for guaranteed unmount cleanup
+        if (typeof document !== "undefined") {
+          const domVideos = document.getElementById(CAMERA_CONTAINER_ID)?.querySelectorAll("video") || [];
+          domVideos.forEach((v) => {
+            if (v.srcObject) activeStreamsRef.current.add(v.srcObject);
+          });
         }
-      } catch (e) {
-        setHasTorch(false);
+
+        setScannerLifecycle("SCANNING");
+
+        try {
+          const capabilities = html5QrCode.getRunningTrackCapabilities();
+          if (capabilities && "torch" in capabilities) {
+            setHasTorch(true);
+          }
+        } catch {
+          setHasTorch(false);
+        }
+      } catch (err) {
+        console.error("Camera start failed:", err);
+        await stopScanner("ERROR");
+        if (err?.name === "NotAllowedError" || err?.message?.includes("Permission denied")) {
+          setPermissionState("DENIED");
+        } else if (err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError" || err?.message?.includes("Requested device not found")) {
+          setPermissionState("NO_CAMERA");
+        } else if (err?.name === "NotSupportedError") {
+          setPermissionState("UNSUPPORTED");
+        } else {
+          setPermissionState("ERROR");
+        }
+      } finally {
+        isStartingRef.current = false;
       }
-    } catch (err) {
-      console.error("Camera start failed:", err);
-      if (err?.name === "NotAllowedError" || err?.message?.includes("Permission denied")) {
-        setPermissionState("DENIED");
-      } else if (err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError" || err?.message?.includes("Requested device not found")) {
-        setPermissionState("NO_CAMERA");
-      } else if (err?.name === "NotSupportedError") {
-        setPermissionState("UNSUPPORTED");
-      } else {
-        setPermissionState("ERROR");
-      }
-    } finally {
-      isStartingRef.current = false;
-    }
-  }, [canAccessScanner, stopScanner]);
+    },
+    [canAccessScanner, facingMode, stopScanner]
+  );
+
+  // Stop camera explicitly when user closes the scanner
+  const handleCloseCamera = useCallback(async () => {
+    await stopScanner("CAMERA_STOPPED");
+    setPermissionState("STOPPED");
+  }, [stopScanner]);
+
+  // Switch front/rear camera cleanly without leaving previous stream running
+  const handleSwitchCamera = useCallback(async () => {
+    const nextMode = facingMode === "environment" ? "user" : "environment";
+    setFacingMode(nextMode);
+    await stopScanner();
+    await startScanner(nextMode);
+  }, [facingMode, stopScanner, startScanner]);
 
   // Auto-start camera when student opens the scanner with an eligible approved pass
   useEffect(() => {
     if (canAccessScanner && permissionState === "PROMPT" && !scanResult && !pendingMovement && !isCheckingEligibility) {
-      startScanner();
+      const startTimer = setTimeout(() => {
+        void startScanner();
+      }, 0);
+      return () => clearTimeout(startTimer);
     }
   }, [canAccessScanner, permissionState, scanResult, pendingMovement, isCheckingEligibility, startScanner]);
 
-  // Handle visibility change
+  // Stop camera on page visibility change (background/tab switch) and unmount
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        stopScanner();
-      } else if (document.visibilityState === "visible" && permissionState === "ACTIVE" && !scanResult && !pendingMovement) {
-        startScanner();
+        void stopScanner("CAMERA_STOPPED");
+        if (permissionState === "ACTIVE") {
+          setPermissionState("STOPPED");
+        }
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      stopScanner();
+      void stopScanner();
     };
-  }, [stopScanner, startScanner, permissionState, scanResult, pendingMovement]);
+  }, [stopScanner, permissionState]);
 
   // Torch toggle
   const toggleTorch = async () => {
@@ -1060,6 +1201,31 @@ export default function StudentGateScanPage() {
                 </p>
               </div>
             </Card>
+          ) : permissionState === "STOPPED" ? (
+            <Card className="p-6 text-center space-y-4 border-slate-200 dark:border-slate-800 transition-all duration-200">
+              <div className="w-12 h-12 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                <VideoOff className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                  {SCANNER_STATUS_MESSAGES.CAMERA_STOPPED}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Tap below to reopen the rear camera and scan the Gate QR code.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 max-w-xs mx-auto">
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => startScanner()}
+                  className="h-11"
+                  leftIcon={Camera}
+                >
+                  Open Scanner
+                </Button>
+              </div>
+            </Card>
           ) : permissionState === "ERROR" ? (
             <Card className="p-6 text-center space-y-4 border-rose-200 dark:border-rose-900/40">
               <div className="w-12 h-12 mx-auto rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center">
@@ -1075,8 +1241,8 @@ export default function StudentGateScanPage() {
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={startScanner}
-                  className="h-10"
+                  onClick={() => startScanner()}
+                  className="h-11"
                   leftIcon={RefreshCw}
                 >
                   Retry Camera
@@ -1085,44 +1251,108 @@ export default function StudentGateScanPage() {
             </Card>
           ) : (
             /* LIVE SCANNER FRAME */
-            <div className="relative rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-800 aspect-square w-full max-w-[340px] sm:max-w-md mx-auto">
+            <div className="relative rounded-3xl overflow-hidden bg-slate-950 shadow-2xl border border-slate-800 aspect-square w-full max-w-[340px] sm:max-w-[400px] mx-auto transition-all duration-300">
               {/* HTML5 QR Container */}
               <div id={CAMERA_CONTAINER_ID} className="w-full h-full object-cover" />
 
               {/* Viewfinder overlay */}
               <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
-                <div className="relative w-64 h-64 border-2 border-white/30 rounded-3xl shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]">
-                  {/* Corner accents */}
-                  <span className="absolute -top-1 -left-1 w-7 h-7 border-t-4 border-l-4 border-primary rounded-tl-xl" />
-                  <span className="absolute -top-1 -right-1 w-7 h-7 border-t-4 border-r-4 border-primary rounded-tr-xl" />
-                  <span className="absolute -bottom-1 -left-1 w-7 h-7 border-b-4 border-l-4 border-primary rounded-bl-xl" />
-                  <span className="absolute -bottom-1 -right-1 w-7 h-7 border-b-4 border-r-4 border-primary rounded-br-xl" />
+                <div
+                  className={cn(
+                    "relative w-56 h-56 sm:w-64 sm:h-64 border rounded-3xl transition-colors duration-200",
+                    scannerLifecycle === "SCANNING"
+                      ? "border-indigo-400/50 scanner-frame-pulse"
+                      : "border-white/30 shadow-[0_0_0_9999px_rgba(0,0,0,0.56)]"
+                  )}
+                >
+                  {/* Four Corner Markers (subtle blink only while actively scanning) */}
+                  <span
+                    className={cn(
+                      "absolute -top-1 -left-1 w-8 h-8 border-t-4 border-l-4 border-indigo-400 rounded-tl-xl",
+                      scannerLifecycle === "SCANNING" && "scanner-corner-blink"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "absolute -top-1 -right-1 w-8 h-8 border-t-4 border-r-4 border-indigo-400 rounded-tr-xl",
+                      scannerLifecycle === "SCANNING" && "scanner-corner-blink"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "absolute -bottom-1 -left-1 w-8 h-8 border-b-4 border-l-4 border-indigo-400 rounded-bl-xl",
+                      scannerLifecycle === "SCANNING" && "scanner-corner-blink"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "absolute -bottom-1 -right-1 w-8 h-8 border-b-4 border-r-4 border-indigo-400 rounded-br-xl",
+                      scannerLifecycle === "SCANNING" && "scanner-corner-blink"
+                    )}
+                  />
 
-                  {/* Laser scanning line */}
-                  <div className="absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-indigo-400 to-transparent shadow-[0_0_12px_#6366f1] animate-[bounce_2s_infinite]" />
+                  {/* Smooth horizontal laser scanning line (active only while SCANNING) */}
+                  {scannerLifecycle === "SCANNING" && (
+                    <div className="scanner-laser-line absolute left-3 right-3 h-0.5 bg-gradient-to-r from-transparent via-indigo-400 to-transparent shadow-[0_0_12px_#818cf8]" />
+                  )}
+
+                  {/* Processing indicator when QR detected / verifying */}
+                  {(scannerLifecycle === "QR_DETECTED" || scannerLifecycle === "VERIFYING") && (
+                    <div className="absolute inset-0 rounded-3xl bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-white">
+                      <Loader2 className="w-7 h-7 animate-spin text-indigo-400" />
+                      <span className="text-xs font-semibold">
+                        {SCANNER_STATUS_MESSAGES[scannerLifecycle]}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <p className="absolute bottom-6 text-center text-xs font-medium text-white/90 px-4 py-1.5 rounded-full bg-black/60 backdrop-blur-md">
-                  Align Gate QR code within frame
+                {/* Live Lifecycle Status Pill */}
+                <p className="absolute bottom-4 text-center text-xs font-semibold text-white/95 px-4 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/10 max-w-[90%]">
+                  {SCANNER_STATUS_MESSAGES[scannerLifecycle] || SCANNER_STATUS_MESSAGES.SCANNING}
                 </p>
               </div>
 
-              {/* Torch Toggle Button */}
-              {hasTorch && (
+              {/* Top Controls: Close Camera, Switch Camera, Torch */}
+              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 z-20">
                 <button
                   type="button"
-                  onClick={toggleTorch}
-                  className={cn(
-                    "absolute top-4 right-4 p-3 rounded-full backdrop-blur-md transition shadow-lg z-20",
-                    torchOn
-                      ? "bg-amber-400 text-slate-900 ring-2 ring-amber-300"
-                      : "bg-black/50 text-white hover:bg-black/70"
-                  )}
-                  aria-label="Toggle flashlight"
+                  onClick={handleCloseCamera}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-black/55 hover:bg-black/75 text-white text-xs font-semibold backdrop-blur-md transition shadow-lg min-h-[40px]"
+                  aria-label="Close camera"
                 >
-                  {torchOn ? <Flashlight className="w-5 h-5" /> : <FlashlightOff className="w-5 h-5" />}
+                  <VideoOff className="w-4 h-4" />
+                  <span>Close</span>
                 </button>
-              )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSwitchCamera}
+                    className="p-2.5 rounded-full bg-black/55 hover:bg-black/75 text-white backdrop-blur-md transition shadow-lg min-h-[40px] min-w-[40px] flex items-center justify-center"
+                    aria-label="Switch camera"
+                    title="Switch front/rear camera"
+                  >
+                    <SwitchCamera className="w-4 h-4" />
+                  </button>
+
+                  {hasTorch && (
+                    <button
+                      type="button"
+                      onClick={toggleTorch}
+                      className={cn(
+                        "p-2.5 rounded-full backdrop-blur-md transition shadow-lg min-h-[40px] min-w-[40px] flex items-center justify-center",
+                        torchOn
+                          ? "bg-amber-400 text-slate-900 ring-2 ring-amber-300"
+                          : "bg-black/55 text-white hover:bg-black/75"
+                      )}
+                      aria-label="Toggle flashlight"
+                    >
+                      {torchOn ? <Flashlight className="w-4 h-4" /> : <FlashlightOff className="w-4 h-4" />}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

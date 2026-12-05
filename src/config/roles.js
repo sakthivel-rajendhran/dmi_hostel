@@ -46,10 +46,12 @@ export const ROLE_CONFIG = {
     nav: [
       { label: "Dashboard", href: "/warden/dashboard", icon: "LayoutDashboard", permission: PERMISSIONS.PASS_APPROVE },
       { label: "Pending Outpass Clearance Queue", href: "/warden/approvals", icon: "CheckSquare", permission: PERMISSIONS.PASS_APPROVE, badgeKey: "pendingApprovals" },
+      { label: "Complaint Management", href: "/warden/complaints", icon: "AlertTriangle", permission: PERMISSIONS.PASS_APPROVE },
       { label: "Gate QR Posters", href: "/warden/gate-qr", icon: "QrCode", permission: PERMISSIONS.GATEQR_MANAGE },
       { label: "Gate Passes", href: "/warden/gate-passes", icon: "Ticket", permission: PERMISSIONS.PASS_ISSUE_GATE },
       { label: "Students", href: "/warden/students", icon: "Users", permission: PERMISSIONS.STUDENTS_VIEW_ALL },
       { label: "Student Allocation", href: "/warden/student-allocation", icon: "ClipboardList", permission: PERMISSIONS.STUDENTS_MANAGE },
+      { label: "Vacated Students", href: "/warden/vacated-students", icon: "UserMinus", permission: PERMISSIONS.STUDENTS_VIEW_ALL },
       { label: "Security Log", href: "/warden/security-log", icon: "ShieldAlert", permission: PERMISSIONS.SECURITY_LOG_VIEW },
       { label: "Announcements", href: "/warden/announcements", icon: "Megaphone", permission: PERMISSIONS.NOTIFICATIONS_SEND },
       { label: "Settings", href: "/warden/settings", icon: "Settings", permission: PERMISSIONS.STUDENTS_MANAGE },

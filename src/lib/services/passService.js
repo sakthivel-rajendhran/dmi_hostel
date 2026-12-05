@@ -27,7 +27,10 @@ export async function listPasses({ page = 1, pageSize = 20, studentId = "", stat
       if (type && type !== "all") params.set("type", type);
       if (search) params.set("search", search);
 
-      const res = await fetch(`/api/outpass/list?${params.toString()}`);
+      const res = await fetch(`/api/outpass/list?${params.toString()}`, {
+        credentials: "include",
+        cache: "no-store",
+      });
       if (res.ok) {
         const json = await res.json();
         if (json.ok && Array.isArray(json.data)) {
@@ -281,6 +284,7 @@ export async function recommendPass(passId, actorName, note) {
       const res = await fetch(`/api/outpass/${encodeURIComponent(passId)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           role: roleToSend,
           actorUserId: session?.user?.id || (roleToSend === "hod" ? "FY_HOD" : "FY_STAFF"),
@@ -320,6 +324,7 @@ export async function approvePass(passId, actorName = "Dr. John Xavier (Chief Wa
       const res = await fetch(`/api/outpass/${encodeURIComponent(passId)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           role: "warden",
           actorUserId: session?.user?.id || "W-001",
@@ -363,6 +368,7 @@ export async function rejectPass(passId, actorName, reason) {
       const res = await fetch(`/api/outpass/${encodeURIComponent(passId)}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           role: roleToSend,
           actorUserId: session?.user?.id || (roleToSend === "hod" ? "FY_HOD" : roleToSend === "staff" ? "FY_STAFF" : "WARDEN-001"),

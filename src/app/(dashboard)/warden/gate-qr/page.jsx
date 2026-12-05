@@ -43,7 +43,10 @@ export default function WardenGateQrPage() {
   };
 
   useEffect(() => {
-    loadGateQr(selectedGateId);
+    const t = setTimeout(() => {
+      void loadGateQr(selectedGateId);
+    }, 0);
+    return () => clearTimeout(t);
   }, [selectedGateId]);
 
   // Handle immediate manual rotation

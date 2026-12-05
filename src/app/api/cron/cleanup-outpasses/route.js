@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { runRetentionCleanup } from "@/lib/services/retentionService.js";
 
-export async function GET(request) {
+export async function GET() {
   try {
     const result = await runRetentionCleanup();
     return NextResponse.json(result);
@@ -14,7 +14,7 @@ export async function GET(request) {
   }
 }
 
-export async function POST(request) {
+export async function POST() {
   try {
     const result = await runRetentionCleanup();
     return NextResponse.json(result);

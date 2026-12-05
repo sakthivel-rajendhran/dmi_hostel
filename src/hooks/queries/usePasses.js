@@ -15,7 +15,9 @@ export function usePasses(filters = {}) {
   const [error, setError] = useState(null);
 
   const filtersRef = useRef(filters);
-  filtersRef.current = filters;
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   const refetch = useCallback(async () => {
     try {
@@ -38,8 +40,12 @@ export function usePasses(filters = {}) {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
-    refetch();
+    const initTimer = setTimeout(() => {
+      if (isMounted) {
+        setIsLoading(true);
+        refetch();
+      }
+    }, 0);
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -58,6 +64,7 @@ export function usePasses(filters = {}) {
 
     return () => {
       isMounted = false;
+      clearTimeout(initTimer);
       clearInterval(interval);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", handleFocus);
@@ -104,8 +111,12 @@ export function usePass(passId) {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(Boolean(passId));
-    refetch();
+    const initTimer = setTimeout(() => {
+      if (isMounted) {
+        setIsLoading(Boolean(passId));
+        refetch();
+      }
+    }, 0);
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -124,6 +135,7 @@ export function usePass(passId) {
 
     return () => {
       isMounted = false;
+      clearTimeout(initTimer);
       clearInterval(interval);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", handleFocus);
@@ -148,7 +160,9 @@ export function useStudentPasses(studentId, filters = {}) {
   const [error, setError] = useState(null);
 
   const filtersRef = useRef(filters);
-  filtersRef.current = filters;
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   const refetch = useCallback(async () => {
     if (!studentId) {
@@ -176,8 +190,12 @@ export function useStudentPasses(studentId, filters = {}) {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(Boolean(studentId));
-    refetch();
+    const initTimer = setTimeout(() => {
+      if (isMounted) {
+        setIsLoading(Boolean(studentId));
+        refetch();
+      }
+    }, 0);
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -268,8 +286,12 @@ export function useMyActivePass(studentId) {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(Boolean(studentId));
-    refetch();
+    const initTimer = setTimeout(() => {
+      if (isMounted) {
+        setIsLoading(Boolean(studentId));
+        refetch();
+      }
+    }, 0);
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -322,7 +344,10 @@ export function usePassEligibility({ studentId, type, from, to } = {}) {
   }, [studentId, type, from, to]);
 
   useEffect(() => {
-    check();
+    const initTimer = setTimeout(() => {
+      check();
+    }, 0);
+    return () => clearTimeout(initTimer);
   }, [check]);
 
   return { data, isLoading, refetch: check };
@@ -359,12 +384,15 @@ export function usePassStats() {
 
   useEffect(() => {
     let isMounted = true;
-    refetch();
+    const initTimer = setTimeout(() => {
+      if (isMounted) refetch();
+    }, 0);
     const interval = setInterval(() => {
       if (isMounted) refetch();
     }, 15000);
     return () => {
       isMounted = false;
+      clearTimeout(initTimer);
       clearInterval(interval);
     };
   }, [refetch]);
