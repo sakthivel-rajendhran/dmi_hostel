@@ -3,8 +3,6 @@ import fs from "fs";
 import path from "path";
 import { MOCK_USERS } from "../src/lib/mock/users.js";
 import { MOCK_STUDENTS } from "../src/lib/mock/students.js";
-import { MOCK_ROOMS } from "../src/lib/mock/rooms.js";
-import { MOCK_PASSES } from "../src/lib/mock/passes.js";
 
 const config = {
   host: process.env.DB_HOST || "127.0.0.1",

@@ -23,7 +23,8 @@ export function DropdownMenu({ trigger, items = [], align = "right", className =
   const menuRef = useRef(null);
 
   useEffect(() => {
-    setMounted(true);
+    const initTimer = setTimeout(() => setMounted(true), 0);
+    return () => clearTimeout(initTimer);
   }, []);
 
   // Listen for other dropdowns opening to ensure only one open at a time

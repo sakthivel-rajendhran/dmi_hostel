@@ -33,7 +33,7 @@ export async function GET(request, { params }) {
         "Cache-Control": "public, max-age=86400, stale-while-revalidate=43200",
       },
     });
-  } catch (err) {
+  } catch {
     return new NextResponse("Error reading file", { status: 500 });
   }
 }

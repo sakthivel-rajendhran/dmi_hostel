@@ -14,11 +14,11 @@ export function ProfileCompletenessBanner() {
   const { data: completeness } = useProfileCompleteness(studentId);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const dismissed = sessionStorage.getItem(`dismiss_profile_banner_${studentId}`);
-      if (dismissed === "true") {
-        setIsDismissed(true);
-      }
+    if (typeof window === "undefined") return;
+    const dismissed = sessionStorage.getItem(`dismiss_profile_banner_${studentId}`);
+    if (dismissed === "true") {
+      const initTimer = setTimeout(() => setIsDismissed(true), 0);
+      return () => clearTimeout(initTimer);
     }
   }, [studentId]);
 

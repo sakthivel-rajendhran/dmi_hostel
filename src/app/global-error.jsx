@@ -1,18 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, RefreshCw, Home, Copy, Check } from "lucide-react";
 
 export default function GlobalRootError({ error, reset }) {
-  const [errorId, setErrorId] = useState("");
+  const [errorId] = useState(
+    () => `ERR-ROOT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`
+  );
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const id = `ERR-ROOT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    setErrorId(id);
-    // TODO(BACKEND): Sentry.captureException(error, { extra: { errorId: id, rootLayout: true } });
-    console.error(`[${id}] Root layout error:`, error);
-  }, [error]);
+    // TODO(BACKEND): Sentry.captureException(error, { extra: { errorId, rootLayout: true } });
+    console.error(`[${errorId}] Root layout error:`, error);
+  }, [error, errorId]);
 
   const handleCopyId = () => {
     if (!errorId) return;
@@ -63,13 +64,13 @@ export default function GlobalRootError({ error, reset }) {
               <RefreshCw className="w-4 h-4" />
               Reload App
             </button>
-            <button
-              onClick={() => (window.location.href = "/")}
+            <Link
+              href="/"
               className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-700 transition flex items-center gap-2"
             >
               <Home className="w-4 h-4" />
               Home
-            </button>
+            </Link>
           </div>
         </div>
       </body>

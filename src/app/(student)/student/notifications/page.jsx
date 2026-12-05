@@ -89,7 +89,7 @@ export default function StudentNotificationsPage() {
     };
 
     filteredNotifs.forEach((n) => {
-      const d = new Date(n.date || n.createdAt || Date.now());
+      const d = new Date(n.date || n.createdAt || today);
       d.setHours(0, 0, 0, 0);
 
       if (d.getTime() === today.getTime()) {
@@ -121,7 +121,9 @@ export default function StudentNotificationsPage() {
     if (!notif.read) {
       markReadMutation.mutate(notif.id);
     }
-    if (notif.passId) {
+    if (notif.type?.startsWith("complaint_") && notif.passId) {
+      router.push(`/student/complaints?id=${notif.passId}`);
+    } else if (notif.passId) {
       router.push(`/student/passes/${notif.passId}`);
     }
   };

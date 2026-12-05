@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
+import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 
 export const dynamic = "force-dynamic";
 
@@ -21,20 +22,35 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate student from session cookie or payload
+    // 1. Authenticate student strictly from server-side session cookie
     let sessionUser = null;
     const sessionCookie = request.cookies.get("dmi_session")?.value;
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
-    const studentId = sessionUser?.studentId || sessionUser?.id || body.studentId || body.student_id;
-    if (!studentId) {
+    if (!sessionUser?.id) {
       return NextResponse.json(
         { ok: false, code: "UNAUTHENTICATED", message: "You must be logged in as a student to scan gate QR." },
         { status: 401 }
+      );
+    }
+    if (String(sessionUser.role || "").toLowerCase() !== "student") {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Forbidden: Only students can execute gate QR scans." },
+        { status: 403 }
+      );
+    }
+
+    const studentId = String(sessionUser.studentId || sessionUser.id).trim();
+
+    const { policies } = await getHostelPolicies();
+    if (policies.qr_gate_verification_enabled === false) {
+      return NextResponse.json(
+        { ok: false, code: "POLICY_DISABLED", message: "QR Gate Verification is currently disabled by hostel policy." },
+        { status: 403 }
       );
     }
 

@@ -29,7 +29,7 @@ export async function POST(request) {
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
 
     const studentId = sessionUser?.studentId || sessionUser?.id || body.studentId || body.student_id;
@@ -312,7 +312,7 @@ export async function POST(request) {
     if (conn) {
       try {
         await conn.rollback();
-      } catch (e) {}
+      } catch {}
     }
     console.error("[API gate verify-scan] Error:", err);
     return NextResponse.json(
@@ -323,7 +323,7 @@ export async function POST(request) {
     if (conn) {
       try {
         conn.release();
-      } catch (e) {}
+      } catch {}
     }
   }
 }

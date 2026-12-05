@@ -23,13 +23,13 @@ import {
   ChevronLeft,
   ChevronDown,
   FileText,
+  MessageSquareWarning,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useAuth } from "@/hooks/use-auth.js";
 import { SoftBackground } from "@/components/ui/SoftBackground.jsx";
 import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
-import { PwaInstallPrompt } from "@/components/common/PwaInstallPrompt.jsx";
 import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
 import { cn } from "@/lib/utils/cn.js";
@@ -38,6 +38,7 @@ const STUDENT_NAV_ITEMS = [
   { label: "Dashboard", href: "/student/dashboard", icon: Home },
   { label: "Apply for Pass", href: "/student/apply", icon: PlusCircle },
   { label: "My Passes", href: "/student/passes", icon: Ticket },
+  { label: "Hostel Complaints", href: "/student/complaints", icon: MessageSquareWarning },
   { label: "Scan Gate QR", href: "/student/scan", icon: QrCode },
   { label: "Notifications", href: "/student/notifications", icon: Bell },
   { label: "Student Profile", href: "/student/profile", icon: User },
@@ -68,6 +69,8 @@ function getPageTitle(pathname) {
       return "Notifications";
     case "/student/letters":
       return "Permission Letters";
+    case "/student/complaints":
+      return "Hostel Complaints";
     default:
       return "Student Portal";
   }
@@ -85,11 +88,13 @@ export function StudentShell({ children }) {
 
   // Read sidebar collapsed preference
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("dmi_student_sidebar_collapsed");
-      if (saved !== null) {
+    if (typeof window === "undefined") return;
+    const saved = localStorage.getItem("dmi_student_sidebar_collapsed");
+    if (saved !== null) {
+      const initTimer = setTimeout(() => {
         setIsCollapsed(saved === "true");
-      }
+      }, 0);
+      return () => clearTimeout(initTimer);
     }
   }, []);
 
@@ -370,7 +375,6 @@ export function StudentShell({ children }) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <PwaInstallPrompt variant="pill" />
             <NotificationBell />
             {renderUserMenu(true)}
           </div>
@@ -386,7 +390,6 @@ export function StudentShell({ children }) {
 
           {/* Right actions */}
           <div className="flex items-center gap-2">
-            <PwaInstallPrompt variant="pill" />
             <NotificationBell />
 
             {/* User Dropdown */}

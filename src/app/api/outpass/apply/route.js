@@ -3,6 +3,13 @@ import crypto from "crypto";
 import { query } from "@/lib/db/mysql.js";
 import { resolveHomeOutpassReviewers } from "@/lib/services/reviewerAssignmentService.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
+import {
+  getIstDayUtcRange,
+  insertNotificationIdempotent,
+  getWardenRecipientsForStudent,
+  recordApprovalHistory,
+} from "@/lib/server/outpassHelpers.js";
+import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 
 export async function POST(request) {
   try {
@@ -22,7 +29,7 @@ export async function POST(request) {
     if (sessionCookie) {
       try {
         sessionUser = JSON.parse(sessionCookie);
-      } catch (e) {}
+      } catch {}
     }
     if (sessionUser && sessionUser.role === "student") {
       const authStudentId = sessionUser.studentId || sessionUser.id;
@@ -177,6 +184,33 @@ export async function POST(request) {
       }
     }
 
+    // Local Outpass Rule: Enforce configured daily limit per student per IST calendar day
+    if (passType === "Local Pass") {
+      const { policies } = await getHostelPolicies();
+      const dailyLimit = Math.max(1, Number(policies.local_outpass_daily_limit || 1));
+      const { startUtc, endUtc, istDateStr } = getIstDayUtcRange(depTime);
+      const existingLocalSameDay = await query(
+        `SELECT id, pass_number, status
+         FROM outpasses
+         WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
+           AND type = 'Local Pass'
+           AND status != 'cancelled'
+           AND departure_time >= ?
+           AND departure_time < ?`,
+        [stuId, stuId, startUtc, endUtc]
+      );
+      if (existingLocalSameDay && existingLocalSameDay.length >= dailyLimit) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "LOCAL_DAILY_LIMIT",
+            message: `You can submit at most ${dailyLimit} Local Outpass application${dailyLimit === 1 ? "" : "s"} per calendar day (${istDateStr}).`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // Retrieve full student profile from MySQL & enforce 80% profile completion threshold
     const studentProfileRows = await query(
       `SELECT s.*, u.email
@@ -193,6 +227,16 @@ export async function POST(request) {
       );
     }
     const studentInfo = studentProfileRows[0];
+    if (String(studentInfo.hostel_occupancy_status || "ACTIVE").toUpperCase() === "VACATED") {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "HOSTEL_VACATED",
+          message: "You have been marked as vacated from the hostel and cannot submit new gate pass applications.",
+        },
+        { status: 403 }
+      );
+    }
     const profileStats = calculateProfileCompletion(studentInfo);
     if (!profileStats.meets80Threshold) {
       return NextResponse.json(
@@ -209,7 +253,8 @@ export async function POST(request) {
     }
 
     const passId = `OP-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    const passNumber = `PASS-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    // Outpass Number (P + YY + sequence) is generated only upon final approval.
+    const passNumber = null;
 
     const isHome = passType === "Home Pass";
     const studentName = studentInfo.name || body.studentName || "Student";
@@ -299,55 +344,74 @@ export async function POST(request) {
       ]
     ).catch(() => {});
 
-    // Add Student Notification in MySQL
-    const studentNotifId = `NOTIF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-    await query(
-      `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, NOW())`,
-      [
-        studentNotifId,
-        stuId,
-        isEmergencyPass ? "Urgent Emergency Pass Submitted" : `${passType} Submitted`,
-        isEmergencyPass
-          ? `Your emergency medical pass to ${body.destination} has been submitted with high priority for urgent Warden review.`
-          : isHome
-          ? `Your Home Pass to ${body.destination} has been submitted and routed to your Staff Advisor for academic review.`
-          : `Your ${passType} to ${body.destination} has been submitted and is awaiting approval.`,
-        isEmergencyPass ? "emergency_pass" : "pass_submitted",
-        passId,
-      ]
-    ).catch(() => {});
+    // Record immutable submission in outpass_approval_history
+    await recordApprovalHistory({
+      outpassId: passId,
+      actorUserId: stuId,
+      actorName: studentName,
+      actorRole: "student",
+      action: "SUBMITTED",
+      previousStatus: null,
+      newStatus: overallStatus,
+      remarks: body.reason || "Outpass application submitted",
+    });
+
+    // Add Student Notification in MySQL (idempotent)
+    await insertNotificationIdempotent({
+      userId: stuId,
+      title: isEmergencyPass ? "Urgent Emergency Pass Submitted" : `${passType} Submitted`,
+      message: isEmergencyPass
+        ? `Your emergency medical pass to ${body.destination} has been submitted with high priority for urgent Warden review.`
+        : isHome
+        ? `Your Home Pass to ${body.destination} has been submitted and routed to your Staff Advisor, HOD, and Hostel Warden.`
+        : `Your ${passType} to ${body.destination} has been submitted and is awaiting Warden approval.`,
+      type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+      passId,
+      eventKey: `SUBMIT:${passId}:STUDENT`,
+    });
 
     // Notify Assigned Staff Reviewer for Home Outpass
     if (isHome && assignedStaffUserId) {
-      const staffNotifId = `NOTIF-STAFF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-      await query(
-        `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
-         VALUES (?, ?, ?, ?, 'pass_submitted', 0, ?, NOW())`,
-        [
-          staffNotifId,
-          assignedStaffUserId,
-          `New Home Outpass: ${studentName}`,
-          `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination} awaiting your review.`,
-          passId,
-        ]
-      ).catch(() => {});
+      await insertNotificationIdempotent({
+        userId: assignedStaffUserId,
+        title: `New Home Outpass: ${studentName}`,
+        message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination} awaiting your recommendation.`,
+        type: "pass_submitted",
+        passId,
+        eventKey: `SUBMIT:${passId}:STAFF`,
+      });
     }
 
-    // Flag Urgent Notification for Hostel Authorities
-    if (isEmergencyPass) {
-      const wardenNotifId = `NOTIF-URGENT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-      await query(
-        `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
-         VALUES (?, 'all', ?, ?, 'emergency_pass', 0, ?, NOW())`,
-        [
-          wardenNotifId,
-          `URGENT: Emergency Medical Pass - ${studentInfo.name || "Student"}`,
-          `Urgent Medical / Hospital pass requested to ${body.destination}. Requires immediate clearance.`,
-          passId,
-        ]
-      ).catch(() => {});
+    // Notify Assigned HOD Reviewer for Home Outpass
+    if (isHome && assignedHodUserId) {
+      await insertNotificationIdempotent({
+        userId: assignedHodUserId,
+        title: `New Home Outpass: ${studentName}`,
+        message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination}.`,
+        type: "pass_submitted",
+        passId,
+        eventKey: `SUBMIT:${passId}:HOD`,
+      });
     }
+
+    // Notify appropriate Hostel Warden(s) immediately upon submission
+    const wardenIds = await getWardenRecipientsForStudent(studentInfo);
+    await Promise.all(
+      wardenIds.map((wId) =>
+        insertNotificationIdempotent({
+          userId: wId,
+          title: isEmergencyPass
+            ? `URGENT: Emergency Medical Pass - ${studentName}`
+            : `New ${passType}: ${studentName}`,
+          message: isEmergencyPass
+            ? `Urgent Medical / Hospital pass requested by ${studentName} to ${body.destination}. Requires immediate clearance.`
+            : `${studentName} (${department} - Year ${year}) submitted a ${passType} to ${body.destination}.`,
+          type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+          passId,
+          eventKey: `SUBMIT:${passId}:WARDEN`,
+        })
+      )
+    );
 
     const createdRecord = {
       id: passId,

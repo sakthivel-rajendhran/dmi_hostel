@@ -47,20 +47,6 @@ export function StudentLettersReview({ role = "correspondent" }) {
   const { policy } = usePolicy();
 
   // Feature Flag Guard: If disabled, return clean not-found state
-  if (!policy?.studentLetters?.enabled) {
-    return (
-      <div className="p-12 text-center space-y-3">
-        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
-        <h2 className="text-lg font-bold text-text-dark dark:text-white">Student Letters Module Disabled</h2>
-        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
-          The institutional student letters approval feature is currently deactivated in hostel settings.
-        </p>
-      </div>
-    );
-  }
-
-  const approverMode = policy.studentLetters.approverMode || "either";
-
   const [activeTab, setActiveTab] = useState("awaiting"); // 'awaiting' | 'decided_by_me' | 'all'
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -87,6 +73,20 @@ export function StudentLettersReview({ role = "correspondent" }) {
   const meta = lettersRes?.meta || {};
 
   const decisionMutation = useLetterDecision();
+
+  if (!policy?.studentLetters?.enabled) {
+    return (
+      <div className="p-12 text-center space-y-3">
+        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
+        <h2 className="text-lg font-bold text-text-dark dark:text-white">Student Letters Module Disabled</h2>
+        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
+          The institutional student letters approval feature is currently deactivated in hostel settings.
+        </p>
+      </div>
+    );
+  }
+
+  const approverMode = policy.studentLetters.approverMode || "either";
 
   const handleSelectLetter = (l) => {
     setSelectedLetter(l);
@@ -351,6 +351,7 @@ export function StudentLettersReview({ role = "correspondent" }) {
                 {/* Inline Image or PDF representation */}
                 {selectedLetter.fileType?.includes("image") ? (
                   <div className="max-h-48 overflow-hidden rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-100 flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={selectedLetter.fileDataUrl}
                       alt={selectedLetter.fileName}

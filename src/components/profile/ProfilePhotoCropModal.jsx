@@ -46,8 +46,8 @@ export function ProfilePhotoCropModal({
   // Load image when file changes
   useEffect(() => {
     if (!file) {
-      setImageObj(null);
-      return;
+      const clearTimer = setTimeout(() => setImageObj(null), 0);
+      return () => clearTimeout(clearTimer);
     }
 
     let isMounted = true;
@@ -332,6 +332,7 @@ export function ProfilePhotoCropModal({
               onPointerCancel={handlePointerUp}
               className="absolute inset-0 flex items-center justify-center touch-none"
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={imageObj.src}
                 alt="Crop subject"

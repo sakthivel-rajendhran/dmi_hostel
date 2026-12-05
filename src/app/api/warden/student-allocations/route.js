@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
+import {
+  normalizeHostelScope,
+  resolveStudentHostel,
+  formatHostelLabel,
+} from "@/lib/auth/wardenSession.js";
 
 /** GET /api/warden/student-allocations
  *  Returns all students with their latest allocation decision info.
@@ -13,8 +18,41 @@ export async function GET(request) {
     const year   = searchParams.get("year") || "all";
     const search = (searchParams.get("search") || "").trim().toLowerCase();
 
-    let whereClauses = ["u.role = 'student'"];
+    let whereClauses = [
+      "u.role = 'student'",
+      "COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'",
+    ];
     const params = [];
+
+    // If a scoped Boys/Girls Warden session cookie is present, enforce hostel isolation
+    let wardenHostel = "ALL";
+    const rawCookie = request.cookies.get("dmi_session")?.value;
+    if (rawCookie) {
+      try {
+        const parsedSession = JSON.parse(rawCookie);
+        if (parsedSession?.id && String(parsedSession.role || "").toLowerCase() === "warden") {
+          const wRows = await query(
+            `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+            [String(parsedSession.id).trim()]
+          );
+          if (wRows?.length) {
+            wardenHostel = normalizeHostelScope(wRows[0].assigned_hostel);
+          }
+        }
+      } catch {
+        // Ignore malformed cookie in read-only fallback
+      }
+    }
+
+    if (wardenHostel === "BOYS") {
+      whereClauses.push(
+        "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
+      );
+    } else if (wardenHostel === "GIRLS") {
+      whereClauses.push(
+        "(UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))"
+      );
+    }
 
     if (status !== "all") {
       const s = status.toLowerCase();
@@ -61,6 +99,8 @@ export async function GET(request) {
         s.guardian_relation,
         s.photo_url,
         s.allocation_status,
+        COALESCE(s.hostel_occupancy_status, 'ACTIVE') AS hostel_occupancy_status,
+        s.hostel_type,
         COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
         u.created_at AS registered_at,
         COALESCE(sra.decided_at, ad.decided_at) AS decided_at,
@@ -68,55 +108,119 @@ export async function GET(request) {
         COALESCE(sra.warden_id, ad.warden_id) AS warden_id
       FROM users u
       LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
-      LEFT JOIN student_registration_approvals sra
-        ON sra.student_id = u.id
-        AND sra.id = (
-          SELECT MAX(id) FROM student_registration_approvals WHERE student_id = u.id
-        )
-      LEFT JOIN allocation_decisions ad
-        ON ad.student_id = u.id
-        AND ad.id = (
-          SELECT MAX(id) FROM allocation_decisions WHERE student_id = u.id
-        )
+      LEFT JOIN (
+        SELECT sra1.student_id, sra1.decided_at, sra1.reason, sra1.warden_id
+        FROM student_registration_approvals sra1
+        INNER JOIN (
+          SELECT student_id, MAX(id) AS max_id
+          FROM student_registration_approvals
+          GROUP BY student_id
+        ) sra_max ON sra_max.max_id = sra1.id
+      ) sra ON sra.student_id = u.id
+      LEFT JOIN (
+        SELECT ad1.student_id, ad1.decided_at, ad1.rejection_reason, ad1.warden_id
+        FROM allocation_decisions ad1
+        INNER JOIN (
+          SELECT student_id, MAX(id) AS max_id
+          FROM allocation_decisions
+          GROUP BY student_id
+        ) ad_max ON ad_max.max_id = ad1.id
+      ) ad ON ad.student_id = u.id
       ${whereSQL}
       ORDER BY u.created_at DESC
     `;
 
-    let rows = await query(sql, params);
-
-    // Apply text search in JS (simpler cross-column)
-    if (search) {
-      rows = rows.filter((r) =>
-        (r.name || "").toLowerCase().includes(search) ||
-        (r.student_id || "").toLowerCase().includes(search) ||
-        (r.reg_no || "").toLowerCase().includes(search) ||
-        (r.email || "").toLowerCase().includes(search) ||
-        (r.room_number || "").toLowerCase().includes(search) ||
-        (r.phone || "").toLowerCase().includes(search)
+    // Summary counters (always over active students in scope, ignoring UI filters)
+    const countWhere = ["u.role = 'student'", "COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'"];
+    if (wardenHostel === "BOYS") {
+      countWhere.push(
+        "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
+      );
+    } else if (wardenHostel === "GIRLS") {
+      countWhere.push(
+        "(UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))"
       );
     }
 
-    // Summary counters (always over all students, ignoring filters)
-    const [counts] = await getPool().query(`
-      SELECT
-        COUNT(*) AS total,
-        SUM(COALESCE(u.account_status, 'PENDING_WARDEN') IN ('PENDING_WARDEN', 'PENDING') OR s.allocation_status = 'waiting_for_warden') AS pending,
-        SUM(COALESCE(u.account_status, '') = 'APPROVED' OR s.allocation_status = 'accepted') AS accepted,
-        SUM(COALESCE(u.account_status, '') = 'REJECTED' OR s.allocation_status = 'rejected') AS rejected
-      FROM users u
-      LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
-      WHERE u.role = 'student'
-    `);
+    const pageParam = Number(searchParams.get("page") || 0);
+    const limitParam = Number(searchParams.get("limit") || 0);
+    const usePagination = Number.isInteger(pageParam) && pageParam > 0 && Number.isInteger(limitParam) && limitParam > 0;
+    const safeLimit = usePagination ? Math.min(limitParam, 200) : 0;
+    const safeOffset = usePagination ? (pageParam - 1) * safeLimit : 0;
+
+    let searchSQL = sql;
+    let searchParamsList = [...params];
+    if (search) {
+      const like = `%${search}%`;
+      const searchCond =
+        "(LOWER(u.name) LIKE ? OR LOWER(COALESCE(s.student_id, u.id)) LIKE ? OR LOWER(COALESCE(s.reg_no, '')) LIKE ? OR LOWER(COALESCE(u.email, '')) LIKE ? OR LOWER(COALESCE(s.room_number, '')) LIKE ? OR LOWER(COALESCE(u.phone, s.phone, '')) LIKE ?)";
+      searchSQL = searchSQL.replace(
+        "ORDER BY u.created_at DESC",
+        `${whereSQL ? "AND" : "WHERE"} ${searchCond}\n      ORDER BY u.created_at DESC`
+      );
+      searchParamsList.push(like, like, like, like, like, like);
+    }
+
+    if (usePagination) {
+      searchSQL += "\n      LIMIT ? OFFSET ?";
+      searchParamsList.push(safeLimit, safeOffset);
+    }
+
+    const pool = getPool();
+    const [[rows], [counts]] = await Promise.all([
+      pool.query(searchSQL, searchParamsList),
+      pool.query(`
+        SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(COALESCE(u.account_status, 'PENDING_WARDEN') IN ('PENDING_WARDEN', 'PENDING') OR s.allocation_status = 'waiting_for_warden'), 0) AS pending,
+          COALESCE(SUM(COALESCE(u.account_status, '') = 'APPROVED' OR s.allocation_status = 'accepted'), 0) AS accepted,
+          COALESCE(SUM(COALESCE(u.account_status, '') = 'REJECTED' OR s.allocation_status = 'rejected'), 0) AS rejected
+        FROM users u
+        LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
+        WHERE ${countWhere.join(" AND ")}
+      `),
+    ]);
+
+    const formattedRows = (rows || []).map((r) => {
+      const hostelCode = resolveStudentHostel(r);
+      return {
+        ...r,
+        hostel_type: hostelCode,
+        hostel_label: formatHostelLabel(hostelCode),
+      };
+    });
+
+    const summary = counts[0] || { total: 0, pending: 0, accepted: 0, rejected: 0 };
 
     return NextResponse.json({
       ok: true,
-      data: rows,
-      meta: counts[0] || { total: 0, pending: 0, accepted: 0, rejected: 0 },
+      data: formattedRows,
+      wardenHostel,
+      meta: {
+        ...summary,
+        ...(usePagination
+          ? {
+              page: pageParam,
+              limit: safeLimit,
+              totalPages: Math.max(1, Math.ceil(Number(summary.total || 0) / safeLimit)),
+            }
+          : {}),
+      },
     });
   } catch (err) {
-    console.error("GET /api/warden/student-allocations error:", err);
+    console.error("GET /api/warden/student-allocations error:", {
+      code: err?.code,
+      errno: err?.errno,
+      sqlState: err?.sqlState,
+      message: err?.message,
+    });
     return NextResponse.json(
-      { ok: false, message: "Failed to fetch student allocations." },
+      {
+        ok: false,
+        message: err?.code
+          ? `Failed to fetch student allocations (${err.code}).`
+          : "Failed to fetch student allocations.",
+      },
       { status: 500 }
     );
   }

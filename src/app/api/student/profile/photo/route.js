@@ -137,7 +137,7 @@ export async function GET(request) {
       headers: {
         "Content-Type": mimeType,
         "Content-Length": String(buffer.length),
-        "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        "Cache-Control": "private, no-cache, must-revalidate",
         "ETag": `"${cleanId}-${new Date(photo.updated_at).getTime()}"`,
       },
     });

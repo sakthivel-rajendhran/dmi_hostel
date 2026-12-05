@@ -8,13 +8,16 @@ export function useMediaQuery(query) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const media = window.matchMedia(query);
-    if (media.matches !== matches) {
+    const initTimer = setTimeout(() => {
       setMatches(media.matches);
-    }
+    }, 0);
     const listener = () => setMatches(media.matches);
     media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, [matches, query]);
+    return () => {
+      clearTimeout(initTimer);
+      media.removeEventListener("change", listener);
+    };
+  }, [query]);
 
   return matches;
 }

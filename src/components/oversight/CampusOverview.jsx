@@ -74,7 +74,6 @@ export function CampusOverview({ role = "correspondent" }) {
 
   // Live Clock
   useEffect(() => {
-    setMounted(true);
     const update = () => {
       const now = new Date();
       setCurrentTime(
@@ -86,9 +85,15 @@ export function CampusOverview({ role = "correspondent" }) {
         })
       );
     };
-    update();
+    const initTimer = setTimeout(() => {
+      setMounted(true);
+      update();
+    }, 0);
     const timer = setInterval(update, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(timer);
+    };
   }, []);
 
   const { data: overview, isLoading, isFetching, refetch } = useCampusOverview(dateRange);

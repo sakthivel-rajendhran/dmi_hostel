@@ -204,7 +204,7 @@ export async function renderCroppedPhoto(image, crop, mimeType = "image/jpeg") {
   });
 }
 
-export default {
+const imageUtils = {
   MAX_PROFILE_PHOTO_BYTES,
   ALLOWED_IMAGE_MIMES,
   ALLOWED_IMAGE_EXTS,
@@ -214,3 +214,5 @@ export default {
   getDataUrlSizeBytes,
   renderCroppedPhoto,
 };
+
+export default imageUtils;

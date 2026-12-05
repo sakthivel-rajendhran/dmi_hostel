@@ -6,6 +6,7 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "sonner";
 import { OfflineBanner } from "@/components/common/OfflineBanner.jsx";
 import { IdleTimeoutProvider } from "@/components/common/IdleTimeoutProvider.jsx";
+import { PwaInstallPrompt } from "@/components/common/PwaInstallPrompt.jsx";
 import { purgeAllBrowserStorage } from "@/lib/mock/index.js";
 
 export function AppProviders({ children }) {
@@ -45,6 +46,7 @@ export function AppProviders({ children }) {
         <IdleTimeoutProvider>
           <OfflineBanner />
           {children}
+          <PwaInstallPrompt />
           <Toaster position="top-right" richColors closeButton />
         </IdleTimeoutProvider>
       </ThemeProvider>

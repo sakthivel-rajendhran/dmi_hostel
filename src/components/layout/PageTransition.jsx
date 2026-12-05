@@ -1,15 +1,23 @@
 "use client";
 
 import React from "react";
-import { motion } from "framer-motion";
+import { usePathname } from "next/navigation";
+import { motion, useReducedMotion } from "framer-motion";
 
 export function PageTransition({ children, className = "" }) {
+  const pathname = usePathname();
+  const shouldReduceMotion = useReducedMotion();
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: 8 }}
+      key={pathname}
+      initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -8 }}
-      transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+      transition={
+        shouldReduceMotion
+          ? { duration: 0 }
+          : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+      }
       className={className}
     >
       {children}

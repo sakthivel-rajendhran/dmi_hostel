@@ -337,7 +337,7 @@ export default function StudentPassDetailsPage() {
                   )}
                   {event.note && (
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 italic pt-0.5">
-                      "{event.note}"
+                      &ldquo;{event.note}&rdquo;
                     </p>
                   )}
                 </div>

@@ -63,14 +63,15 @@ export function LoginCard({ onOpenRegister, onOpenForgotPassword }: LoginCardPro
       rememberMe: data.rememberMe,
     });
 
+    const session = result?.session as { mustChangePassword?: boolean; role?: string } | undefined;
     if (result && result.success) {
-      if (result.session?.mustChangePassword) {
+      if (session?.mustChangePassword) {
         setSuccessMessage("First login detected. Redirecting to set your permanent password...");
         setTimeout(() => {
           router.push("/change-password");
         }, 400);
       } else {
-        const userRole = result.session?.role;
+        const userRole = session?.role || "";
         const dest = getHomeRoute(userRole);
         setSuccessMessage("Signed in successfully. Redirecting to your portal...");
         setTimeout(() => {

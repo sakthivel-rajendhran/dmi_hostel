@@ -96,19 +96,22 @@ export default function RegisterWizardPage() {
   // 1. Restore draft on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const saved = sessionStorage.getItem(DRAFT_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.photoDataUrl && typeof parsed.photoDataUrl === "object") {
-          parsed.photoDataUrl = parsed.photoDataUrl.dataUrl || parsed.photoDataUrl.url || null;
+    const initTimer = setTimeout(() => {
+      try {
+        const saved = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed.photoDataUrl && typeof parsed.photoDataUrl === "object") {
+            parsed.photoDataUrl = parsed.photoDataUrl.dataUrl || parsed.photoDataUrl.url || null;
+          }
+          setFormData((prev) => ({ ...prev, ...parsed }));
+          // Draft restored silently without popup notification
         }
-        setFormData((prev) => ({ ...prev, ...parsed }));
-        // Draft restored silently without popup notification
+      } catch (e) {
+        console.warn("Could not load draft:", e);
       }
-    } catch (e) {
-      console.warn("Could not load draft:", e);
-    }
+    }, 0);
+    return () => clearTimeout(initTimer);
   }, []);
 
   // 2. Persist draft on changes
@@ -133,17 +136,20 @@ export default function RegisterWizardPage() {
 
   // 4. Update preview student ID when dept or year changes
   useEffect(() => {
-    try {
-      const id = generateStudentId({
-        dept: formData.dept,
-        year: formData.year,
-        existingIds: [],
-      });
-      setPreviewId(id);
-    } catch {
-      const yr = String(formData.year || 1).padStart(2, "0");
-      setPreviewId(`${formData.dept}${yr}01`);
-    }
+    const initTimer = setTimeout(() => {
+      try {
+        const id = generateStudentId({
+          dept: formData.dept,
+          year: formData.year,
+          existingIds: [],
+        });
+        setPreviewId(id);
+      } catch {
+        const yr = String(formData.year || 1).padStart(2, "0");
+        setPreviewId(`${formData.dept}${yr}01`);
+      }
+    }, 0);
+    return () => clearTimeout(initTimer);
   }, [formData.dept, formData.year]);
 
   const handleChange = (field, value) => {

@@ -1,21 +1,20 @@
 import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
+import {
+  getAuthenticatedWarden,
+  resolveStudentHostel,
+  canWardenManageHostel,
+  formatHostelLabel,
+} from "@/lib/auth/wardenSession.js";
 
 /** PATCH /api/warden/student-allocations/[id]/accept */
 export async function PATCH(request, { params }) {
   try {
-    const { id } = await params;
-    const body = await request.json().catch(() => ({}));
-    const wardenId = body.wardenId || "WARDEN-001";
-    const callerRole = body.role || request.headers.get("x-user-role");
+    const auth = await getAuthenticatedWarden(request);
+    if (auth.error) return auth.error;
 
-    // Only authorized Warden can approve registrations
-    if (callerRole && callerRole !== "warden") {
-      return NextResponse.json(
-        { ok: false, message: "Unauthorized: Only an authorized Warden can approve registrations." },
-        { status: 403 }
-      );
-    }
+    const { id } = await params;
+    const wardenId = auth.warden.id;
 
     if (!id) {
       return NextResponse.json({ ok: false, message: "Student ID required." }, { status: 400 });
@@ -26,7 +25,9 @@ export async function PATCH(request, { params }) {
       `SELECT
         u.id, u.role,
         COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
-        s.allocation_status
+        s.allocation_status,
+        s.gender, s.hostel_type,
+        COALESCE(s.hostel_occupancy_status, 'ACTIVE') AS hostel_occupancy_status
       FROM users u
       LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
       WHERE u.id = ? OR s.student_id = ?
@@ -38,6 +39,19 @@ export async function PATCH(request, { params }) {
     }
 
     const current = rows[0];
+    const studentHostel = resolveStudentHostel(current);
+    if (!canWardenManageHostel(auth.wardenScope, studentHostel)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message: `Access denied: ${formatHostelLabel(auth.wardenScope)} Warden cannot approve a ${formatHostelLabel(studentHostel)} registration.`,
+        },
+        { status: 403 }
+      );
+    }
+    if (String(current.hostel_occupancy_status).toUpperCase() === "VACATED") {
+      return NextResponse.json({ ok: false, message: "Vacated students cannot be re-allocated automatically." }, { status: 409 });
+    }
     if (current.account_status === "APPROVED" && current.allocation_status === "accepted") {
       return NextResponse.json({ ok: false, message: "Student registration is already approved." }, { status: 409 });
     }

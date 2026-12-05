@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   User,
   Building,
@@ -45,7 +45,7 @@ export function DepartmentProfile({ role = "staff" }) {
   const updateProfileMutation = useUpdateStaffProfile();
 
   // Active user details (live MySQL query with fallback to active session)
-  const currentProfile = profile || user || {};
+  const currentProfile = useMemo(() => profile || user || {}, [profile, user]);
 
   const name = currentProfile.name || "Academic Officer";
   const loginId = currentProfile.id || "—";
@@ -93,14 +93,16 @@ export function DepartmentProfile({ role = "staff" }) {
 
   // Sync form data with currentProfile whenever profile data loads or changes
   useEffect(() => {
-    if (currentProfile) {
+    if (!currentProfile) return;
+    const initTimer = setTimeout(() => {
       setFormData({
         name: currentProfile.name || "",
         department: currentProfile.department || currentProfile.dept || "CSE",
         email: currentProfile.email && currentProfile.email !== "Not configured" ? currentProfile.email : "",
         designation: currentProfile.designation || (isHod ? "Head of Department" : "Assistant Professor"),
       });
-    }
+    }, 0);
+    return () => clearTimeout(initTimer);
   }, [currentProfile, isHod]);
 
   const handleStartEdit = () => {

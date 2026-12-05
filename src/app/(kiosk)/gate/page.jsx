@@ -69,7 +69,10 @@ export default function GateDisplayPage() {
 
   // Initial load
   useEffect(() => {
-    fetchToken();
+    const t = setTimeout(() => {
+      void fetchToken();
+    }, 0);
+    return () => clearTimeout(t);
   }, [fetchToken]);
 
   // Countdown timer tick every second
@@ -146,11 +149,14 @@ export default function GateDisplayPage() {
               </button>
             </div>
           ) : gateQrData?.qrDataUrl ? (
-            <img
-              src={gateQrData.qrDataUrl}
-              alt="Dynamic Gate QR"
-              className="w-[320px] h-[320px] object-contain select-none"
-            />
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={gateQrData.qrDataUrl}
+                alt="Dynamic Gate QR"
+                className="w-[320px] h-[320px] object-contain select-none"
+              />
+            </>
           ) : gateQrData?.payload ? (
             <QRCodeSVG
               value={gateQrData.payload}

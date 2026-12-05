@@ -117,6 +117,8 @@ export default function WardenGatePassesPage() {
     [expandedHistory, historyLogs]
   );
 
+  const [nowTs] = useState(() => Date.now());
+
   // Map each pass to its authentic movement classification backed by MySQL fields
   const movementPasses = passes.map((p) => {
     const rawSt = (p.status || "").toLowerCase();
@@ -124,7 +126,7 @@ export default function WardenGatePassesPage() {
     const hasReturn = Boolean(p.actualReturnTime || p.actual_return_time || p.actualEntryTime || p.actual_entry_time);
     const expTime = p.expectedReturnTime ? new Date(p.expectedReturnTime).getTime() : 0;
     const isOut = rawSt === "out" || (hasExit && !hasReturn && rawSt !== "returned");
-    const isOverdue = (isOut || rawSt === "overdue") && expTime > 0 && expTime < Date.now();
+    const isOverdue = (isOut || rawSt === "overdue") && expTime > 0 && expTime < nowTs;
 
     let movementStatus = "OTHER";
     let statusLabel = p.status;

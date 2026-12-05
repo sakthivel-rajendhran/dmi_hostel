@@ -17,7 +17,9 @@ export function useAuth() {
   }, []);
 
   useEffect(() => {
-    refreshSession();
+    const initTimer = setTimeout(() => {
+      refreshSession();
+    }, 0);
 
     // Listen for storage changes across tabs or dev panel switches
     const handleStorage = (e) => {
@@ -26,7 +28,12 @@ export function useAuth() {
       }
     };
     window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    window.addEventListener("dmi_session_updated", refreshSession);
+    return () => {
+      clearTimeout(initTimer);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("dmi_session_updated", refreshSession);
+    };
   }, [refreshSession]);
 
   const login = useCallback(

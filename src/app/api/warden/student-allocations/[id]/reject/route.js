@@ -1,22 +1,22 @@
 import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
+import {
+  getAuthenticatedWarden,
+  resolveStudentHostel,
+  canWardenManageHostel,
+  formatHostelLabel,
+} from "@/lib/auth/wardenSession.js";
 
 /** PATCH /api/warden/student-allocations/[id]/reject */
 export async function PATCH(request, { params }) {
   try {
+    const auth = await getAuthenticatedWarden(request);
+    if (auth.error) return auth.error;
+
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
-    const wardenId = body.wardenId || "WARDEN-001";
-    const callerRole = body.role || request.headers.get("x-user-role");
-
-    // Only authorized Warden can reject registrations
-    if (callerRole && callerRole !== "warden") {
-      return NextResponse.json(
-        { ok: false, message: "Unauthorized: Only an authorized Warden can reject registrations." },
-        { status: 403 }
-      );
-    }
-    const reason   = (body.reason || "").trim();
+    const wardenId = auth.warden.id;
+    const reason = (body.reason || "").trim();
 
     if (!id) {
       return NextResponse.json({ ok: false, message: "Student ID required." }, { status: 400 });
@@ -29,7 +29,8 @@ export async function PATCH(request, { params }) {
       `SELECT
         u.id, u.role,
         COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
-        s.allocation_status
+        s.allocation_status,
+        s.gender, s.hostel_type
       FROM users u
       LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
       WHERE u.id = ? OR s.student_id = ?
@@ -41,6 +42,16 @@ export async function PATCH(request, { params }) {
     }
 
     const current = rows[0];
+    const studentHostel = resolveStudentHostel(current);
+    if (!canWardenManageHostel(auth.wardenScope, studentHostel)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message: `Access denied: ${formatHostelLabel(auth.wardenScope)} Warden cannot reject a ${formatHostelLabel(studentHostel)} registration.`,
+        },
+        { status: 403 }
+      );
+    }
     if (current.account_status === "REJECTED" && current.allocation_status === "rejected") {
       return NextResponse.json({ ok: false, message: "Student registration is already rejected." }, { status: 409 });
     }

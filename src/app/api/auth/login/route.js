@@ -160,7 +160,7 @@ export async function POST(request) {
         parsedAssignedYears = typeof user.staff_assigned_years === "string"
           ? JSON.parse(user.staff_assigned_years)
           : user.staff_assigned_years;
-      } catch (e) {
+      } catch {
         parsedAssignedYears = null;
       }
     }

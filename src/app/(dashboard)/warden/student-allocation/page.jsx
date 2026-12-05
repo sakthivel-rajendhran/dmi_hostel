@@ -4,7 +4,7 @@ import React, { useState, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import {
   ClipboardList, Search, Download, CheckSquare, Square, Users,
-  Check, X, AlertCircle, Loader2, ChevronDown, Filter, Eye, Phone, Mail, User, ShieldCheck, Clock, Trash2,
+  Check, X, AlertCircle, Loader2, ChevronDown, Filter, Eye, Phone, Mail, User, ShieldCheck, Clock, Trash2, UserMinus,
 } from "lucide-react";
 import { PageHeader }  from "@/components/ui/PageHeader.jsx";
 import { Card }        from "@/components/ui/Card.jsx";
@@ -138,11 +138,12 @@ export default function StudentAllocationPage() {
   const [bulkReason, setBulkReason] = useState("");
 
   // Data
-  const { data: allocationData, isLoading, isError } = useStudentAllocations(
+  const { data: allocationData, isLoading, isError, error, refetch } = useStudentAllocations(
     { status: statusFilter, dept, year, search }
   );
-  const rows = allocationData?.data || [];
+  const rows = useMemo(() => allocationData?.data || [], [allocationData?.data]);
   const meta = allocationData?.meta || {};
+  const wardenHostel = allocationData?.wardenHostel || "ALL";
 
   // Mutations
   const acceptMut = useAcceptStudent();
@@ -165,6 +166,41 @@ export default function StudentAllocationPage() {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isDeletingStudent, setIsDeletingStudent] = useState(false);
+
+  const [vacateTarget, setVacateTarget] = useState(null);
+  const [isVacating, setIsVacating] = useState(false);
+
+  const canVacateRow = (row) => {
+    if (!row || user?.role !== "warden") return false;
+    if (isRejectedRow(row)) return false;
+    if ((row.hostel_occupancy_status || "ACTIVE").toUpperCase() === "VACATED") return false;
+    if (wardenHostel === "BOYS" && row.hostel_type !== "BOYS") return false;
+    if (wardenHostel === "GIRLS" && row.hostel_type !== "GIRLS") return false;
+    return true;
+  };
+
+  const confirmVacateStudent = async () => {
+    if (!vacateTarget) return;
+    const id = vacateTarget.id || vacateTarget.student_id;
+    setIsVacating(true);
+    try {
+      const res = await fetch(`/api/warden/student-allocations/${encodeURIComponent(id)}/vacate`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        throw new Error(json.message || "Failed to vacate student.");
+      }
+      toast.success(json.message || `${vacateTarget.name} marked as vacated.`);
+      setVacateTarget(null);
+      refetch();
+    } catch (err) {
+      toast.error(err.message || "Failed to vacate student.");
+    } finally {
+      setIsVacating(false);
+    }
+  };
 
   const confirmDeleteStudent = async () => {
     if (!deleteTarget) return;
@@ -208,7 +244,11 @@ export default function StudentAllocationPage() {
   const toggleRow = useCallback((id) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
       return next;
     });
   }, []);
@@ -443,7 +483,9 @@ export default function StudentAllocationPage() {
         ) : isError ? (
           <div className="flex items-center justify-center py-16 gap-3 text-red-500">
             <AlertCircle className="w-5 h-5" />
-            <span className="text-sm">Failed to load data. Check MySQL connection.</span>
+            <span className="text-sm">
+              {error?.message || "Failed to load student allocations."}
+            </span>
           </div>
         ) : rows.length === 0 ? (
           <div className="text-center py-16 text-slate-400 text-sm">
@@ -605,9 +647,22 @@ export default function StudentAllocationPage() {
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-[10px] text-slate-400 italic px-1">
-                                {fmt(row.decided_at)}
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-slate-400 italic px-1">
+                                  {fmt(row.decided_at)}
+                                </span>
+                                {canVacateRow(row) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setVacateTarget(row)}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[11px] font-bold shadow-xs transition flex items-center gap-1 cursor-pointer"
+                                    title="Vacate Student"
+                                  >
+                                    <UserMinus className="w-3 h-3" />
+                                    <span>Vacate Student</span>
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
                         </td>
@@ -729,9 +784,22 @@ export default function StudentAllocationPage() {
                           </button>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-slate-400 italic ml-auto">
-                          Active
-                        </span>
+                        <div className="flex items-center gap-2 ml-auto">
+                          {canVacateRow(row) ? (
+                            <button
+                              type="button"
+                              onClick={() => setVacateTarget(row)}
+                              className="py-2 px-3 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-xs transition flex items-center gap-1.5 min-h-[38px]"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                              <span>Vacate Student</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">
+                              Active
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1070,6 +1138,86 @@ export default function StudentAllocationPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* ── Vacate Student Confirmation Modal ── */}
+      <Modal
+        isOpen={!!vacateTarget}
+        onClose={() => !isVacating && setVacateTarget(null)}
+        title="Vacate Student"
+        maxWidth="max-w-md"
+      >
+        {vacateTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Student Name</span>
+                <span className="font-semibold text-slate-900 dark:text-white text-right">{vacateTarget.name}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Student Number</span>
+                <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{vacateTarget.student_id || vacateTarget.id}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Register Number</span>
+                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{vacateTarget.reg_no || "—"}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Department & Year</span>
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {vacateTarget.department || "—"} · Year {vacateTarget.year || "—"}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Hostel Assignment</span>
+                <span className="font-medium text-slate-800 dark:text-slate-200">{vacateTarget.hostel_label || "Unassigned"}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Room Number</span>
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {vacateTarget.room_number
+                    ? vacateTarget.floor
+                      ? `${vacateTarget.floor} · ${vacateTarget.room_number}`
+                      : vacateTarget.room_number
+                    : "Not allocated"}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Are you sure you want to mark this student as vacated from the hostel? Their historical records will be preserved.
+            </p>
+
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setVacateTarget(null)}
+                disabled={isVacating}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/10 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmVacateStudent}
+                disabled={isVacating}
+                className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-md transition-colors disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"
+              >
+                {isVacating ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Vacating...</span>
+                  </>
+                ) : (
+                  <>
+                    <UserMinus className="w-4 h-4" />
+                    <span>Confirm Vacating</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

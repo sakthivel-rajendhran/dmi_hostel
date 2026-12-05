@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
 import {
   CheckSquare,
@@ -8,9 +8,9 @@ import {
   X,
   Search,
   FileText,
-  AlertTriangle,
   Trash2,
-  Eye,
+  ChevronDown,
+  ChevronUp,
   Phone,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader.jsx";
@@ -31,18 +31,19 @@ import { cn } from "@/lib/utils/cn.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 
 export default function WardenApprovalsPage() {
-  const { data: passes = [], isLoading, refetch } = usePasses();
+  const { data: passes = [], isLoading, refetch } = usePasses({ pageSize: 500 });
   const { policy } = usePolicy();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState("all");
   const [selectedDept, setSelectedDept] = useState("all");
   const [previewLetter, setPreviewLetter] = useState(null);
   const [rejectingPass, setRejectingPass] = useState(null);
+  const [approvingPass, setApprovingPass] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [passToDelete, setPassToDelete] = useState(null);
   const [isDeletingPass, setIsDeletingPass] = useState(false);
-  const [viewingPass, setViewingPass] = useState(null);
+  const [expandedPassId, setExpandedPassId] = useState(null);
 
   const isRejectedLocalFilter = filterType === "rejected_local";
 
@@ -56,13 +57,7 @@ export default function WardenApprovalsPage() {
         })
       : passes.filter((p) => {
           const status = (p.status || "").toLowerCase();
-          if (!["pending", "recommended"].includes(status)) return false;
-
-          const isHome = (p.type || "").toLowerCase().includes("home") || p.workflowType === "HOME";
-          if (isHome) {
-            return status === "recommended";
-          }
-          return status === "pending";
+          return ["pending", "recommended"].includes(status);
         });
   }, [passes, isRejectedLocalFilter]);
 
@@ -81,9 +76,7 @@ export default function WardenApprovalsPage() {
   const counts = useMemo(() => {
     const pendingList = passes.filter((p) => {
       const status = (p.status || "").toLowerCase();
-      if (!["pending", "recommended"].includes(status)) return false;
-      const isHome = (p.type || "").toLowerCase().includes("home") || p.workflowType === "HOME";
-      return isHome ? status === "recommended" : status === "pending";
+      return ["pending", "recommended"].includes(status);
     });
 
     const rejectedLocalList = passes.filter((p) => {
@@ -154,14 +147,56 @@ export default function WardenApprovalsPage() {
     }
   };
 
-  const handleApprove = async (id) => {
-    const res = await passService.approvePass(id, "Dr. John Xavier (Chief Warden)", "Approved for campus exit");
-    if (res.ok) {
-      toast.success(`Pass #${id} approved successfully!`);
-      if (viewingPass && viewingPass.id === id) setViewingPass(null);
-      refetch();
-    } else {
-      if (res.code === "LETTER_REQUIRED") {
+  const getWardenEligibility = (pass) => {
+    const isHome = (pass?.type || "").toLowerCase().includes("home") || pass?.workflowType === "HOME";
+    const status = (pass?.status || "").toLowerCase();
+    const hodSt = (pass?.hodApprovalStatus || pass?.hod_approval_status || "PENDING").toUpperCase();
+    const wardenSt = (pass?.wardenApprovalStatus || pass?.warden_approval_status || "PENDING").toUpperCase();
+
+    if (hodSt === "APPROVED") {
+      return { canAct: false, isFallback: false, statusLabel: "Approved by HOD" };
+    }
+    if (hodSt === "REJECTED") {
+      return { canAct: false, isFallback: false, statusLabel: "Rejected by HOD" };
+    }
+    if (wardenSt === "APPROVED" || wardenSt === "REJECTED" || !["pending", "recommended"].includes(status)) {
+      return { canAct: false, isFallback: false, statusLabel: "Decision Already Recorded" };
+    }
+    return {
+      canAct: true,
+      isFallback: isHome,
+      statusLabel: "Pending Warden Decision",
+    };
+  };
+
+  const formatStageBadge = (raw, roleType) => {
+    const val = String(raw || "PENDING").toUpperCase();
+    if (val === "NOT_REQUIRED") return { text: "Not Required", cls: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700" };
+    if (val === "APPROVED") {
+      return roleType === "staff"
+        ? { text: "Recommended", cls: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800" }
+        : { text: "Approved", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800" };
+    }
+    if (val === "NOT_RECOMMENDED" || val === "REJECTED") {
+      return roleType === "staff"
+        ? { text: "Not Recommended", cls: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800" }
+        : { text: "Rejected", cls: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800" };
+    }
+    return { text: "Pending", cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800" };
+  };
+
+  const handleConfirmApprove = async () => {
+    if (!approvingPass || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const id = approvingPass.id;
+      const res = await passService.approvePass(id, "Dr. John Xavier (Chief Warden)", "Approved for campus exit");
+      if (res.ok) {
+        toast.success(`Pass #${id} approved successfully!`);
+        setApprovingPass(null);
+        setExpandedPassId(null);
+        refetch();
+      } else if (res.code === "LETTER_REQUIRED") {
         toast.error(res.message, {
           duration: 6000,
           description: "An approved Correspondent special permission letter is required for this extended pass.",
@@ -169,6 +204,8 @@ export default function WardenApprovalsPage() {
       } else {
         toast.error(res.message || "Failed to approve pass");
       }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -189,7 +226,7 @@ export default function WardenApprovalsPage() {
       if (res.ok) {
         toast.error(`Pass #${rejectingPass.id} rejected.`);
         setRejectingPass(null);
-        if (viewingPass && viewingPass.id === rejectingPass.id) setViewingPass(null);
+        setExpandedPassId(null);
         refetch();
       } else {
         toast.error(res.message || "Failed to reject pass.");
@@ -284,375 +321,294 @@ export default function WardenApprovalsPage() {
           </p>
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {filtered.map((pass) => {
             const isHome = (pass.type || "").toLowerCase().includes("home") || pass.workflowType === "HOME";
             const parentContact = resolveParentContact(pass);
             const studentMobile = parentContact.studentPhone || pass.studentPhone || "";
-            const isStaffCleared = (pass.staffApprovalStatus || "").toUpperCase() === "APPROVED";
-            const isHodCleared = (pass.hodApprovalStatus || "").toUpperCase() === "APPROVED";
-            const isBlockedByWorkflow = isHome && !Boolean(pass.emergency) && (!isStaffCleared || !isHodCleared);
+            const eligibility = getWardenEligibility(pass);
+            const isFallbackEligible = eligibility.isFallback;
+            const isBlockedByWorkflow = !eligibility.canAct;
+            const isExpanded = expandedPassId === pass.id;
+            const staffBadge = formatStageBadge(pass.staffApprovalStatus || pass.staff_approval_status, "staff");
+            const hodBadge = formatStageBadge(pass.hodApprovalStatus || pass.hod_approval_status, "hod");
 
             return (
               <div
                 key={pass.id}
                 className={cn(
-                  "bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-sm hover:shadow-md transition space-y-4",
+                  "bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 sm:p-4 shadow-sm transition space-y-3",
                   pass.emergency && "border-rose-300 dark:border-rose-900 bg-rose-50/20 dark:bg-rose-950/10"
                 )}
               >
-                {/* 1. Header: Circular Student Photo + Highlighted Identity + Pass Type & Status */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                {/* A. Default Compact Card */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <Avatar
                       src={pass.photoUrl || pass.studentPhoto || null}
                       name={pass.studentName}
                       size="md"
-                      className="w-11 h-11 shrink-0"
+                      className="w-10 h-10 shrink-0"
                     />
-
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="font-bold text-sm text-slate-900 dark:text-white tracking-tight">
+                        <h4 className="font-bold text-sm text-slate-900 dark:text-white tracking-tight truncate">
                           {pass.studentName}
                         </h4>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
                           {pass.department || pass.dept} · Year {pass.year || 1}
                         </span>
-                        {pass.emergency && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-300 animate-pulse">
-                            <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            Urgent Medical
-                          </span>
-                        )}
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border",
+                            isHome
+                              ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                              : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800"
+                          )}
+                        >
+                          {pass.emergency ? "EMERGENCY" : isHome ? "HOME" : "LOCAL"}
+                        </span>
+                        <StatusChip status={pass.status} className="py-0.5 px-2 text-[10px]" />
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[11px]">
-                        <span className="font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+
+                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
                           Reg: {pass.regNo || "—"}
                         </span>
-                        <span className="font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          ID: {pass.studentId}
+                        <span>• Room {pass.roomNo || pass.room || "—"}</span>
+                        <span className="font-mono">• #{pass.passNumber || pass.id}</span>
+                      </div>
+
+                      <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>
+                          Applied: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.appliedAt || pass.createdAt, "dd MMM, hh:mm a")}</strong>
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          • Room {pass.roomNo || pass.room || "—"}
+                        <span>
+                          Out: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.departureTime || pass.fromTime, "dd MMM, hh:mm a")}</strong>
+                        </span>
+                        <span>
+                          Return: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.expectedReturnTime || pass.toTime, "dd MMM, hh:mm a")}</strong>
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Pass Category, Status & Applied Timestamp */}
-                  <div className="flex flex-row sm:flex-col sm:items-end justify-between items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                        #{pass.passNumber || pass.id}
+                      <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-semibold border", staffBadge.cls)}>
+                        Staff: {staffBadge.text}
                       </span>
-                      <span
-                        className={cn(
-                          "px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border",
-                          isHome
-                            ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
-                            : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800"
-                        )}
-                      >
-                        {pass.type}
-                      </span>
-                      <StatusChip status={pass.status} className="py-0.5 px-2.5 text-[10px]" />
-                    </div>
-                    <span className="text-[10px] text-slate-400">
-                      Applied: {formatDateTime(pass.appliedAt || pass.createdAt, "dd MMM yyyy, hh:mm a")}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 2. Highlighted Student Contact, Parent Contact & Travel Schedule */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
-                  {/* Contact Highlight Box */}
-                  <div className="md:col-span-5 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Student Mobile Number
-                      </span>
-                      {studentMobile ? (
-                        <a
-                          href={`tel:${studentMobile}`}
-                          className="font-mono font-semibold text-slate-800 dark:text-slate-200 hover:underline"
-                        >
-                          {studentMobile}
-                        </a>
-                      ) : (
-                        <span className="text-slate-400">Not Provided</span>
-                      )}
-                    </div>
-                    <div className="p-2 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
-                        Parent Contact Number
-                      </span>
-                      {parentContact.hasParentPhone ? (
-                        <div className="flex items-center justify-between gap-2 mt-0.5 flex-wrap">
-                          <span className="font-mono font-bold text-slate-900 dark:text-white">
-                            {parentContact.parentPhone}
-                          </span>
-                          <a
-                            href={`tel:${parentContact.parentPhone}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold transition"
-                          >
-                            <Phone className="w-2.5 h-2.5" />
-                            <span>Call Parent</span>
-                          </a>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          Not Provided
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Destination, Schedule & Purpose */}
-                  <div className="md:col-span-7 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                          Destination
-                        </span>
-                        <span className="font-bold text-slate-900 dark:text-white break-words">
-                          {pass.destination}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                          Departure
-                        </span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {formatDateTime(pass.departureTime || pass.fromTime, "dd MMM yyyy, hh:mm a")}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                          Expected Return
-                        </span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {formatDateTime(pass.expectedReturnTime || pass.toTime, "dd MMM yyyy, hh:mm a")}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Purpose / Reason
-                      </span>
-                      <span className="text-slate-600 dark:text-slate-300 line-clamp-2">
-                        {pass.reason}
+                      <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-semibold border", hodBadge.cls)}>
+                        HOD: {hodBadge.text}
                       </span>
                     </div>
-                    {policy?.studentLetters?.enabled && pass.letterId && (
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleViewLetter(pass.letterId)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20 hover:bg-amber-500/20 transition"
-                        >
-                          <FileText className="w-3 h-3" />
-                          <span>Attached Letter #{pass.letterId}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
 
-                {/* 3. Three-Stage Approval History (Staff -> HOD -> Warden) */}
-                <ApprovalHistory pass={pass} viewerRole="warden" />
-
-                {/* 4. Action Strip */}
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    <span>Approval Authority: </span>
-                    <strong className="text-slate-700 dark:text-slate-300">Warden Final Decision</strong>
-                  </div>
-
-                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap sm:flex-nowrap">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setViewingPass(pass)}
-                      leftIcon={Eye}
-                      title="Inspect full application and history"
-                      className="min-h-[38px] text-xs"
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedPassId(isExpanded ? null : pass.id)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      Details
-                    </Button>
-
-                    {isRejectedLocalFilter || (pass.status || "").toLowerCase() === "rejected" ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={() => setPassToDelete(pass)}
-                        leftIcon={Trash2}
-                        className="flex-1 sm:flex-none justify-center min-h-[38px] text-xs"
-                      >
-                        Delete Pass
-                      </Button>
-                    ) : (
-                      <div className="flex items-center gap-2 flex-1 sm:flex-none">
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          onClick={() => handleOpenReject(pass)}
-                          leftIcon={X}
-                          className="flex-1 sm:flex-none justify-center min-h-[38px] text-xs whitespace-nowrap"
-                        >
-                          Not Recommended
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex-1 sm:flex-none justify-center min-h-[38px] text-xs whitespace-nowrap"
-                          disabled={isBlockedByWorkflow}
-                          title={
-                            isBlockedByWorkflow
-                              ? "Home Outpass requires Staff and HOD recommendations before Warden approval."
-                              : undefined
-                          }
-                          onClick={() => handleApprove(pass.id)}
-                          leftIcon={Check}
-                        >
-                          Recommend
-                        </Button>
-                      </div>
-                    )}
+                      <span>View</span>
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
+
+                {/* B. Expanded Card Details (Only shown for selected card) */}
+                {isExpanded && (
+                  <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+                      <div className="md:col-span-5 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Student ID:</span>
+                          <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{pass.studentId}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Student Mobile:</span>
+                          {studentMobile ? (
+                            <a href={`tel:${studentMobile}`} className="font-mono font-semibold text-slate-800 dark:text-slate-200 hover:underline">
+                              {studentMobile}
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">Not Provided</span>
+                          )}
+                        </div>
+                        <div className="p-2 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
+                            Parent / Guardian Contact
+                          </span>
+                          {parentContact.hasParentPhone ? (
+                            <div className="flex items-center justify-between gap-2 mt-0.5 flex-wrap">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                {parentContact.parentPhone}
+                              </span>
+                              <a
+                                href={`tel:${parentContact.parentPhone}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold transition"
+                              >
+                                <Phone className="w-2.5 h-2.5" />
+                                <span>Call Parent</span>
+                              </a>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-500">Not Provided</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-7 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
+                        <div>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                            Destination
+                          </span>
+                          <span className="font-bold text-slate-900 dark:text-white break-words">
+                            {pass.destination}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                            Purpose / Reason
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300">
+                            {pass.reason}
+                          </span>
+                        </div>
+                        {(pass.staffRemarks || pass.hodRemarks) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                            {pass.staffRemarks && (
+                              <div>
+                                <span className="text-[10px] font-semibold uppercase text-slate-400 block">Staff Remarks</span>
+                                <span className="text-slate-700 dark:text-slate-300">{pass.staffRemarks}</span>
+                              </div>
+                            )}
+                            {pass.hodRemarks && (
+                              <div>
+                                <span className="text-[10px] font-semibold uppercase text-slate-400 block">HOD Remarks</span>
+                                <span className="text-slate-700 dark:text-slate-300">{pass.hodRemarks}</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {policy?.studentLetters?.enabled && pass.letterId && (
+                          <button
+                            type="button"
+                            onClick={() => handleViewLetter(pass.letterId)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-[11px] font-semibold transition"
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>Attached Letter #{pass.letterId}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <ApprovalHistory pass={pass} viewerRole="warden" />
+
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-2 flex-wrap text-xs">
+                        {isFallbackEligible && (
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/70">
+                            Warden Fallback Decision
+                          </span>
+                        )}
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          {eligibility.statusLabel}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setExpandedPassId(null)}
+                          className="min-h-[36px] text-xs"
+                        >
+                          Close Details
+                        </Button>
+
+                        {isRejectedLocalFilter || (pass.status || "").toLowerCase() === "rejected" ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => setPassToDelete(pass)}
+                            leftIcon={Trash2}
+                            className="min-h-[36px] text-xs"
+                          >
+                            Delete Pass
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={isBlockedByWorkflow || isSubmitting}
+                              title={isBlockedByWorkflow ? eligibility.statusLabel : undefined}
+                              onClick={() => handleOpenReject(pass)}
+                              leftIcon={X}
+                              className="min-h-[36px] text-xs whitespace-nowrap"
+                            >
+                              Reject
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm min-h-[36px] text-xs whitespace-nowrap"
+                              disabled={isBlockedByWorkflow || isSubmitting}
+                              title={isBlockedByWorkflow ? eligibility.statusLabel : undefined}
+                              onClick={() => setApprovingPass(pass)}
+                              leftIcon={Check}
+                            >
+                              Approve
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
 
-      {/* View Full Pass Details Modal */}
-      {viewingPass && (
+      {/* Approve Confirmation Modal */}
+      {approvingPass && (
         <Modal
-          isOpen={Boolean(viewingPass)}
-          onClose={() => setViewingPass(null)}
-          title={`Outpass Application #${viewingPass.passNumber || viewingPass.id}`}
-          description={`Resident: ${viewingPass.studentName} (${viewingPass.studentId})`}
-          maxWidth="max-w-xl"
+          isOpen={Boolean(approvingPass)}
+          onClose={() => !isSubmitting && setApprovingPass(null)}
+          title={`Approve Outpass #${approvingPass.passNumber || approvingPass.id}`}
+          description={`Student: ${approvingPass.studentName || approvingPass.studentId} • Type: ${approvingPass.type}`}
+          maxWidth="max-w-md"
         >
           <div className="space-y-4 text-xs">
-            {/* Student & Room Info */}
-            {(() => {
-              const modalParent = resolveParentContact(viewingPass);
-              const modalStudentMobile = modalParent.studentPhone || viewingPass.studentPhone || "";
-              return (
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center gap-3 pb-2.5 border-b border-slate-200/60 dark:border-slate-800">
-                    <Avatar
-                      src={viewingPass.photoUrl || viewingPass.studentPhoto || null}
-                      name={viewingPass.studentName}
-                      size="md"
-                    />
-                    <div className="min-w-0">
-                      <h5 className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                        {viewingPass.studentName}
-                      </h5>
-                      <p className="text-[11px] font-mono text-slate-500">
-                        Reg: {viewingPass.regNo || "—"} • ID: {viewingPass.studentId}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5 text-slate-700 dark:text-slate-300">
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">Department & Year</span>
-                      <span className="font-semibold">{viewingPass.department} • Year {viewingPass.year}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">Room Allocation</span>
-                      <span className="font-semibold">Room {viewingPass.roomNo || viewingPass.room || "—"}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">Student Mobile Number</span>
-                      {modalStudentMobile ? (
-                        <a href={`tel:${modalStudentMobile}`} className="font-semibold font-mono hover:underline">
-                          {modalStudentMobile}
-                        </a>
-                      ) : (
-                        <span className="text-slate-400">Not Provided</span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">Parent Contact Number</span>
-                      {modalParent.hasParentPhone ? (
-                        <a href={`tel:${modalParent.parentPhone}`} className="font-bold font-mono text-emerald-700 dark:text-emerald-400 hover:underline">
-                          {modalParent.parentPhone}
-                        </a>
-                      ) : (
-                        <span className="text-slate-400">Not Provided</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Travel Schedule */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-              <h5 className="font-bold text-slate-900 dark:text-white uppercase text-[11px] tracking-wider">
-                Travel Schedule & Reason
-              </h5>
-              <div className="space-y-1.5 text-slate-700 dark:text-slate-300">
-                <div className="flex justify-between py-1 border-b border-slate-200/60 dark:border-slate-800">
-                  <span className="text-slate-400">Pass Category:</span>
-                  <span className="font-bold capitalize">{viewingPass.type}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/60 dark:border-slate-800">
-                  <span className="text-slate-400">Destination:</span>
-                  <span className="font-semibold">{viewingPass.destination}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/60 dark:border-slate-800">
-                  <span className="text-slate-400">Purpose / Reason:</span>
-                  <span className="font-medium text-right max-w-xs">{viewingPass.reason}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/60 dark:border-slate-800">
-                  <span className="text-slate-400">Exit Departure:</span>
-                  <span className="font-semibold font-mono">{formatDateTime(viewingPass.departureTime || viewingPass.fromTime)}</span>
-                </div>
-                <div className="flex justify-between py-1">
-                  <span className="text-slate-400">Expected Campus Return:</span>
-                  <span className="font-semibold font-mono">{formatDateTime(viewingPass.expectedReturnTime || viewingPass.toTime)}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Three-Stage Approval History */}
-            <ApprovalHistory pass={viewingPass} viewerRole="warden" />
-
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {(approvingPass.type || "").toLowerCase().includes("home")
+                ? "Are you sure you want to approve this outpass request using Warden fallback authority?"
+                : "Confirm approving this Local Outpass and generating the student's Gate Pass?"}
+            </p>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <Button size="sm" variant="outline" onClick={() => setViewingPass(null)}>
-                Close
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={() => setApprovingPass(null)}
+              >
+                Cancel
               </Button>
-              {(viewingPass.status || "").toLowerCase() === "pending" ||
-              (viewingPass.status || "").toLowerCase() === "recommended" ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    className="whitespace-nowrap"
-                    onClick={() => {
-                      const p = viewingPass;
-                      setViewingPass(null);
-                      handleOpenReject(p);
-                    }}
-                    leftIcon={X}
-                  >
-                    Not Recommended
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap"
-                    onClick={() => handleApprove(viewingPass.id)}
-                    leftIcon={Check}
-                  >
-                    Recommend
-                  </Button>
-                </>
-              ) : null}
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                disabled={isSubmitting}
+                onClick={handleConfirmApprove}
+                leftIcon={Check}
+              >
+                {isSubmitting ? "Approving..." : "Confirm Approve"}
+              </Button>
             </div>
           </div>
         </Modal>
@@ -667,6 +623,11 @@ export default function WardenApprovalsPage() {
           description={`Student: ${rejectingPass.studentName || rejectingPass.studentId} • Type: ${rejectingPass.type}`}
         >
           <div className="space-y-4 text-xs">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {(rejectingPass.type || "").toLowerCase().includes("home")
+                ? "Are you sure you want to reject this outpass request using Warden fallback authority?"
+                : "Confirm rejecting this Local Outpass application?"}
+            </p>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Rejection Reason (will be logged in timeline and notified to resident)
@@ -697,7 +658,7 @@ export default function WardenApprovalsPage() {
                 isLoading={isSubmitting}
                 leftIcon={X}
               >
-                Not Recommended
+                Confirm Reject
               </Button>
             </div>
           </div>

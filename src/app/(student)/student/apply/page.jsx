@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSafeSearchParams } from "@/hooks/useSafeSearchParams.js";
@@ -97,19 +97,25 @@ export default function StudentApplyPage() {
 
   const defaultStudentPhone = extractTenDigitPhone(profile?.phone || user?.phone);
 
-  const defaultValues = {
-    date: todayStr,
-    fromDate: todayStr,
-    toDate: todayStr,
-    exitTime: "16:00",
-    returnTime: "20:00",
-    destination: "",
-    reason: "",
-    studentPhone: defaultStudentPhone,
-    guardianPhone: defaultStudentPhone || extractTenDigitPhone(profile?.guardianPhone || user?.guardianPhone) || "9876543210",
-    guardianConsent: false,
-    isEmergency: false,
-  };
+  const defaultGuardianPhone =
+    defaultStudentPhone || extractTenDigitPhone(profile?.guardianPhone || user?.guardianPhone) || "9876543210";
+
+  const defaultValues = useMemo(
+    () => ({
+      date: todayStr,
+      fromDate: todayStr,
+      toDate: todayStr,
+      exitTime: "16:00",
+      returnTime: "20:00",
+      destination: "",
+      reason: "",
+      studentPhone: defaultStudentPhone,
+      guardianPhone: defaultGuardianPhone,
+      guardianConsent: false,
+      isEmergency: false,
+    }),
+    [todayStr, defaultStudentPhone, defaultGuardianPhone]
+  );
 
   const {
     register,
@@ -156,7 +162,7 @@ export default function StudentApplyPage() {
         console.warn("Could not load draft:", e);
       }
     }
-  }, [reset, defaultStudentPhone]);
+  }, [reset, defaultStudentPhone, defaultValues]);
 
   // Load existing pass if editPassId is provided in URL
   useEffect(() => {
@@ -224,6 +230,7 @@ export default function StudentApplyPage() {
   // Sync draft to sessionStorage on form changes (only when not editing an existing pass)
   useEffect(() => {
     if (typeof window !== "undefined" && !createdPass && !urlEditPassId) {
+      // eslint-disable-next-line react-hooks/incompatible-library
       const subscription = watch((value) => {
         try {
           sessionStorage.setItem(

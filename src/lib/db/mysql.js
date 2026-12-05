@@ -36,6 +36,8 @@ function buildDbConfig() {
     database,
     waitForConnections: true,
     connectionLimit: process.env.VERCEL ? 3 : 10,
+    maxIdle: process.env.VERCEL ? 2 : 10,
+    idleTimeout: 60000,
     queueLimit: 0,
     connectTimeout: 10000,
     enableKeepAlive: true,
@@ -51,13 +53,11 @@ function buildDbConfig() {
   };
 }
 
-let pool = null;
-
 export function getPool() {
-  if (!pool) {
-    pool = mysql.createPool(buildDbConfig());
+  if (!globalThis.__dmiMysqlPool) {
+    globalThis.__dmiMysqlPool = mysql.createPool(buildDbConfig());
   }
-  return pool;
+  return globalThis.__dmiMysqlPool;
 }
 
 /**
@@ -86,8 +86,10 @@ export async function testConnection() {
   }
 }
 
-export default {
+const mysqlDb = {
   getPool,
   query,
   testConnection,
 };
+
+export default mysqlDb;

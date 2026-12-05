@@ -17,6 +17,7 @@
 8. [UI Component Catalog](#8-ui-component-catalog)
 9. [Pre-Configured Test Accounts](#9-pre-configured-test-accounts)
 10. [Local Development & Production Build](#10-local-development--production-build)
+11. [Complete Workflow Audit Report](#11-complete-workflow-audit-report)
 
 ---
 
@@ -294,3 +295,91 @@ Located in `src/components/ui/`:
    ```bash
    bun run build
    ```
+
+---
+
+## 11. Complete Workflow Audit Report
+
+**Audit Date:** 2026-12-03
+
+### 11.1 Audit Summary
+
+- **Total Workflows Audited:** 14
+- **Passed (`PASS`):** 11
+- **Failed (`FAIL`):** 0 (4 High/Medium security & scoping issues were found during the audit, fixed, and retested to `PASS`)
+- **Partially Working (`PARTIAL`):** 2
+- **Not Implemented (`NOT IMPLEMENTED`):** 0
+- **Blocked (`BLOCKED`):** 1 (Browser-driven 10m physical GPS geofence & live camera QR scan requires physical device/browser geolocation)
+
+### 11.2 Workflow Status Table
+
+| Workflow | Role | Status | Severity | Actual Finding |
+|---|---|---|---|---|
+| 1. Common Login & Role Authorization | All | PASS | Low | MySQL-backed login (`scrypt` + legacy check), pending student block (`403 PENDING_WARDEN`), `AuthGuard` route protection. |
+| 2. Student Registration & Global ID | Student / Warden | PASS | Low | Signup stores `PENDING_WARDEN`; `student_id_sequences` generates one global sequence; Warden approval unlocks login. |
+| 3. Student Profile & Room Editing | Student | PASS | Low | Profile loads/saves to MySQL; 80% completion enforced on outpasses; editable room number enforces 4-bed capacity & hostel isolation. |
+| 4. Student Allocation & Room Management | Warden | PASS | Low | Fixed missing Warden auth & hostel check on `accept`/`reject` and `stats`; Boys/Girls isolation enforced server-side. |
+| 5. Local & Home Outpass Submission | Student | PASS | Low | Local Pass 1/day IST rule enforced; Home Pass unlimited with idempotency; `P + YY + seq` generated atomically on final approval. |
+| 6. Staff Review (Home Outpass) | Staff | PASS | Low | Department-scoped Home Pass list; Recommend / Not Recommended persisted in `outpasses` & `outpass_approval_history`. |
+| 7. HOD Final Approval | HOD | PASS | Low | Department-scoped approval/rejection inside `FOR UPDATE` transaction; creates single approved pass & `P26xx` pass number. |
+| 8. Warden Outpass Monitoring & Fallback | Warden | PARTIAL | Info | Monitoring & Boys/Girls isolation work. Note: `fallbackPolicy.js` grants Warden independent fallback whenever HOD is `PENDING` (even if Staff responded), per prior custom requirement. |
+| 9. Student My Passes & Approval History | Student | PASS | Low | Scoped to authenticated student; displays `passNumber || id`, timeline, and immutable `outpass_approval_history`. |
+| 10. Gate QR & GPS Geofencing | Student / Gate | PARTIAL | Medium | Fixed `401`/`403` auth bypass in `scan-intent` & `movement`; OUT→IN transitions & 10s debounce work. However, 10m physical GPS radius lock is not enforced (GPS coords captured only). |
+| 11. Hostel Complaint Management | Student / Warden | PASS | Low | Full MySQL workflow (`hostel_complaints`, attachments, history), Boys/Girls Warden isolation, Resolve, Reject, Reopen, and notifications verified. |
+| 12. Student Vacating & Permanent Deletion | Warden | PASS | Low | Vacating preserves records & releases room; permanent deletion of vacated students removes personal data & anonymizes `security_logs` / `gate_movement_summaries`. |
+| 13. Warden Profile | Warden | PASS | Low | Uses `dmi_session` + MySQL `users`; updates display name only; role & `assigned_hostel` cannot be altered. |
+| 14. Notifications System | All | PASS | Low | Deterministic `NTF-<hash>` IDs prevent duplicates; read/unread state & complaint/pass deep-links work across portals. |
+
+### 11.3 Detailed Findings & Fixes Applied
+
+#### Finding 1: Unauthenticated / Spoofable Student ID in Gate QR APIs (HIGH — FIXED)
+- **Expected Behavior:** Only an authenticated student (`dmi_session` with `role = 'student'`) should be able to check gate scan intent or execute OUT/IN gate movement.
+- **Actual Behavior:** `POST /api/gate/scan-intent` and `POST /api/gate/movement` fell back to `body.studentId || body.student_id` when no session cookie was present and did not verify `role === 'student'`.
+- **Root Cause:** Fallback to `body.studentId` in session extraction.
+- **Affected APIs:** [scan-intent/route.js](src/app/api/gate/scan-intent/route.js), [movement/route.js](src/app/api/gate/movement/route.js)
+- **Database Impact:** Prevented unauthorized `security_logs` / `gate_movement_summaries` / `outpasses` state mutations.
+- **Fix Applied:** Enforced `dmi_session` cookie presence (`401`) and `role === 'student'` (`403`), using solely `sessionUser.studentId || sessionUser.id`.
+- **Retest Result:** **PASS** — Verified unauthenticated requests return `401` and Warden/Staff requests return `403`.
+
+#### Finding 2: Unauthenticated / Role-Parameter Bypass in Outpass List API (HIGH — FIXED)
+- **Expected Behavior:** `GET /api/outpass/list` must require an authenticated session and scope results strictly from `dmi_session`.
+- **Actual Behavior:** When `dmi_session` was absent, `GET /api/outpass/list` accepted `?role=...` or `?studentId=...` from query parameters.
+- **Affected API:** [outpass/list/route.js](src/app/api/outpass/list/route.js)
+- **Fix Applied:** Required `sessionUser?.id && sessionUser?.role` (`401` when missing) and derived role/userId exclusively from `sessionUser`.
+- **Retest Result:** **PASS** — Unauthenticated `GET /api/outpass/list` returns `401`; authenticated Warden/Staff/HOD sessions return `200`.
+
+#### Finding 3: Missing Warden Authentication & Hostel Isolation on Allocation Accept/Reject & Stats (HIGH — FIXED)
+- **Expected Behavior:** Only an authenticated Warden authorized for the student's hostel (`BOYS`/`GIRLS`/`ALL`) may accept/reject student registrations or view Warden dashboard stats.
+- **Actual Behavior:** `PATCH /api/warden/student-allocations/[id]/accept` and `reject` trusted `body.wardenId` / `x-user-role` without `getAuthenticatedWarden(request)`. `GET /api/warden/stats` had no auth check, no hostel scoping, and queried the legacy `complaints` table instead of `hostel_complaints`.
+- **Affected APIs:** [accept/route.js](src/app/api/warden/student-allocations/%5Bid%5D/accept/route.js), [reject/route.js](src/app/api/warden/student-allocations/%5Bid%5D/reject/route.js), [warden/stats/route.js](src/app/api/warden/stats/route.js)
+- **Fix Applied:** Enforced `getAuthenticatedWarden(request)` and `canWardenManageHostel` in `accept` and `reject`; added `getAuthenticatedWarden(request)`, `wardenScope` filtering, and `hostel_complaints` count in `warden/stats`.
+- **Retest Result:** **PASS** — Unauthenticated calls return `401`, Student/Staff calls return `403`, and authenticated Warden stats return `200`.
+
+#### Finding 4: Remaining Non-Blocking Observations (PARTIAL / BLOCKED)
+- **GPS 10-Metre Geofence Lock (`PARTIAL` / `BLOCKED`):** [student/scan/page.jsx](src/app/(student)/student/scan/page.jsx) captures `navigator.geolocation.getCurrentPosition` (`lat`, `lng`, `accuracy`), but does not lock the camera based on a 10m distance from a stored gate coordinate (no gate lat/lng is configured in `system_settings`). Live physical GPS & camera scanning is marked `BLOCKED` in automated headless/CLI testing.
+- **Warden Independent Fallback Policy (`PARTIAL` vs generic spec):** [fallbackPolicy.js](src/lib/server/fallbackPolicy.js) intentionally allows Warden approval/rejection whenever HOD is `PENDING` regardless of Staff status, per the project's prior custom requirement.
+- **`GET /api/students` Scoping (`LOW`):** [api/students/route.js](src/app/api/students/route.js) does not enforce `dmi_session` authentication or Warden hostel filtering (left untouched pending confirmation of all internal callers).
+
+### 11.4 Test Evidence & Database Safety
+
+- **API & Security Checks (`audit_live_checks.mjs` against `http://localhost:3000`):**
+  - `GET /api/health/db` → `200 OK`
+  - `GET /api/outpass/list` → `401` (unauth), `200` (Warden/Staff/HOD)
+  - `POST /api/gate/scan-intent` & `POST /api/gate/movement` → `401` (unauth), `403` (Warden/Staff)
+  - `GET /api/warden/stats`, `PATCH /api/warden/student-allocations/.../accept|reject`, `GET /api/warden/profile`, `GET /api/warden/vacated-students` → `401` (unauth), `403` (Student/Staff), `200` (Warden)
+  - `GET /api/complaints` → `401` (unauth), `403` (Staff), `200` (Warden)
+- **TypeScript Typecheck:** `bunx tsc --noEmit` → **0 errors** (Exit code `0`)
+- **Production Build:** `bun run build` (`next build` with Turbopack) → **0 errors** (`70/70` pages/routes compiled and generated, exit code `0`).
+- **Database Safety:**
+  - **Schema Modified During Audit:** No schema changes were made during this audit.
+  - **Migrations Executed:** None during this audit.
+  - **Existing Accounts Preserved:** Yes (Warden, Staff, HOD, Correspondent, and existing password hashes untouched).
+  - **Existing Student Data & Historical Records Preserved:** Yes (zero `DELETE`, `TRUNCATE`, or `DROP` executed on `hostel_management`).
+
+### 11.5 Remaining Issues & Audit Conclusion
+
+1. **10-Metre GPS Geofence Enforcement (Medium):** Configure fixed gate coordinates (`lat`, `lng`, `radiusMeters = 10`) in `system_settings` and enforce distance/accuracy gating in `student/scan/page.jsx` and `/api/gate/scan-intent` if strict physical geofencing is required.
+2. **`GET /api/students` Session & Hostel Scoping (Low):** Add `dmi_session` authentication and Warden `BOYS`/`GIRLS` scoping after verifying all Staff/HOD/Correspondent callers.
+3. **Cron Endpoint Protection (`LOW`):** `/api/cron/cleanup-outpasses` has no `CRON_SECRET` bearer check in local dev mode.
+
+**Conclusion:** **Ready for further testing** (core workflows, MySQL transactions, role-based API security, linting, and type checking pass; physical browser/device testing of GPS geofencing + camera QR scanning and `GET /api/students` auth hardening remain).

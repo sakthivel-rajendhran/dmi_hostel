@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   User,
   UserCog,
+  UserMinus,
   Home,
   PlusCircle,
   FileText,
@@ -39,7 +40,6 @@ import { useAuth } from "@/hooks/use-auth.js";
 import { usePolicy } from "@/hooks/usePolicy.js";
 import { ROLE_CONFIG, ROLES } from "@/config/roles.js";
 import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
-import { PwaInstallPrompt } from "@/components/common/PwaInstallPrompt.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
 import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
@@ -63,6 +63,7 @@ const ICON_MAP = {
   AlertTriangle,
   User,
   UserCog,
+  UserMinus,
   Home,
   PlusCircle,
   FileText,
@@ -81,11 +82,13 @@ export function DashboardShell({ children }) {
 
   // Read sidebar collapsed preference
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("dmi_sidebar_collapsed");
-      if (saved !== null) {
+    if (typeof window === "undefined") return;
+    const saved = localStorage.getItem("dmi_sidebar_collapsed");
+    if (saved !== null) {
+      const initTimer = setTimeout(() => {
         setIsCollapsed(saved === "true");
-      }
+      }, 0);
+      return () => clearTimeout(initTimer);
     }
   }, []);
 
@@ -144,15 +147,15 @@ export function DashboardShell({ children }) {
   const sidebarContent = (
     <aside
       className={cn(
-        "h-full flex flex-col justify-between bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all duration-300 z-40 select-none",
+        "h-full flex flex-col overflow-hidden bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all duration-300 z-40 select-none",
         isCollapsed ? "w-[76px]" : "w-[264px]"
       )}
     >
-      {/* Brand Header */}
-      <div>
+      {/* Brand Header & Scrollable Nav */}
+      <div className="flex-1 min-h-0 flex flex-col">
         <div
           className={cn(
-            "h-16 flex items-center px-4 border-b border-slate-100 dark:border-slate-800/80 gap-3",
+            "h-16 shrink-0 flex items-center px-4 border-b border-slate-100 dark:border-slate-800/80 gap-3",
             isCollapsed && "justify-center px-2"
           )}
         >
@@ -177,7 +180,7 @@ export function DashboardShell({ children }) {
         </div>
 
         {/* Navigation list */}
-        <div className="p-3 space-y-1.5 overflow-y-auto max-h-[calc(100vh-160px)]">
+        <div className="flex-1 min-h-0 p-3 space-y-1.5 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = ICON_MAP[item.icon] || LayoutDashboard;
             const isActive = pathname === item.href;
@@ -204,21 +207,21 @@ export function DashboardShell({ children }) {
       </div>
 
       {/* Sidebar Footer */}
-      <div className="p-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+      <div className="shrink-0 border-t border-slate-200/80 dark:border-slate-800/80 px-3 pt-3.5 pb-3 space-y-2.5 bg-white dark:bg-slate-900">
         {/* User Card */}
         <div
           className={cn(
-            "p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center gap-3",
+            "px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/50 flex items-center gap-3",
             isCollapsed && "justify-center p-1.5"
           )}
         >
-          <Avatar name={user?.name || "Administrator"} size="sm" status="online" />
+          <Avatar name={user?.name || "Administrator"} size="sm" status="online" className="shrink-0" />
           {!isCollapsed && (
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-text-dark dark:text-white truncate">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white leading-snug truncate">
                 {user?.name || "Admin"}
               </p>
-              <p className="text-[10px] text-text-muted dark:text-slate-400 capitalize truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize leading-tight truncate mt-0.5">
                 {currentRoleConfig.label}
               </p>
             </div>
@@ -227,8 +230,9 @@ export function DashboardShell({ children }) {
 
         {/* Collapse toggle (desktop only) */}
         <button
+          type="button"
           onClick={toggleCollapsed}
-          className="hidden lg:flex w-full items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-medium"
+          className="hidden lg:flex w-full items-center justify-center p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-medium"
         >
           {isCollapsed ? (
             <ChevronRight className="w-4 h-4" />
@@ -244,9 +248,9 @@ export function DashboardShell({ children }) {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-text-dark dark:text-slate-100 overflow-x-hidden">
-      {/* Desktop Sidebar */}
-      <div className="hidden lg:block shrink-0 sticky top-0 h-screen print:hidden">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex bg-slate-50 dark:bg-slate-950 text-text-dark dark:text-slate-100 overflow-x-hidden">
+      {/* Desktop Fixed Sidebar */}
+      <div className="hidden lg:block lg:fixed lg:top-0 lg:left-0 lg:h-screen lg:z-40 print:hidden">
         {sidebarContent}
       </div>
 
@@ -341,10 +345,15 @@ export function DashboardShell({ children }) {
         </div>
       )}
 
-      {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0 print:m-0 print:p-0">
+      {/* Main Content Column (independent vertical scroll on desktop) */}
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0 lg:h-screen lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden transition-[margin] duration-300 print:m-0 print:p-0",
+          isCollapsed ? "lg:ml-[76px]" : "lg:ml-[264px]"
+        )}
+      >
         {/* Top Navbar */}
-        <header className="h-16 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 print:hidden">
+        <header className="h-16 shrink-0 sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 print:hidden">
           {/* Left: Mobile Hamburger & Title */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -371,7 +380,6 @@ export function DashboardShell({ children }) {
 
           {/* Right actions */}
           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
-            <PwaInstallPrompt variant="pill" />
             <NotificationBell />
 
             {/* User Dropdown (Warden, Staff, HOD, Correspondent) */}
@@ -380,11 +388,16 @@ export function DashboardShell({ children }) {
               displayName={user?.name || "Administrator"}
               subtitle={user?.email || currentRoleConfig.label || "admin@dmi.edu"}
               items={
-                roleKey === ROLES.STAFF || roleKey === ROLES.HOD
+                roleKey === ROLES.WARDEN || roleKey === ROLES.STAFF || roleKey === ROLES.HOD
                   ? [
                       {
                         label: "Profile",
-                        href: roleKey === ROLES.HOD ? "/hod/profile" : "/staff/profile",
+                        href:
+                          roleKey === ROLES.WARDEN
+                            ? "/warden/profile"
+                            : roleKey === ROLES.HOD
+                            ? "/hod/profile"
+                            : "/staff/profile",
                         icon: User,
                       },
                     ]
