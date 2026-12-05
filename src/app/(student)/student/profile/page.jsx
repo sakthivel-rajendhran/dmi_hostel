@@ -28,8 +28,10 @@ import {
   LogOut,
 } from "lucide-react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth.js";
 import { useMyProfile, useProfileCompleteness, useUpdateProfile } from "@/hooks/queries/useStudents.js";
+import { queryKeys } from "@/hooks/queries/queryKeys.js";
 import { studentProfileSchema } from "@/lib/validators.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Modal } from "@/components/ui/Modal.jsx";
@@ -81,6 +83,7 @@ function getInitials(rawName) {
 
 export default function StudentProfilePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, logout } = useAuth();
   const studentId = user?.studentId || user?.id;
 
@@ -209,12 +212,73 @@ export default function StudentProfilePage() {
     setShowCropModal(true);
   };
 
+  // Sync updated Cloudinary URL to local session & React Query cache
+  const syncUploadedPhoto = (photoUrl) => {
+    if (!photoUrl) return;
+    if (typeof window !== "undefined") {
+      try {
+        for (const storage of [localStorage, sessionStorage]) {
+          const raw = storage.getItem("dmi_auth_session_v2");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.user) {
+              parsed.user.photo = photoUrl;
+              parsed.user.photoUrl = photoUrl;
+              parsed.user.avatarUrl = photoUrl;
+              storage.setItem("dmi_auth_session_v2", JSON.stringify(parsed));
+            }
+          }
+        }
+        window.dispatchEvent(new Event("dmi_session_updated"));
+      } catch {
+        // Ignore storage sync errors
+      }
+    }
+    queryClient.invalidateQueries({ queryKey: queryKeys.students.detail(studentId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.students.completeness(studentId) });
+  };
+
   // Confirm Cropped Photo
   const handleConfirmCrop = (data) => {
     setPendingPhotoFile(data.blob);
     setPendingPhotoPreview(data.dataUrl);
     setShowCropModal(false);
-    toast.success("Profile photo adjusted! Click Save to confirm changes.");
+    toast.success("Preview ready! Click Upload to save your new profile photo.");
+  };
+
+  // Upload Selected Photo directly to Cloudinary & MySQL without requiring other edits
+  const handleUploadPendingPhoto = async () => {
+    if (!pendingPhotoFile || isUploadingPhoto || isSavingSection) return;
+    try {
+      setIsUploadingPhoto(true);
+      const formData = new FormData();
+      formData.append("file", pendingPhotoFile, "profile-photo.jpg");
+
+      const uploadRes = await fetch("/api/student/photo", {
+        method: "POST",
+        body: formData,
+      });
+
+      const uploadJson = await uploadRes.json();
+      if (!uploadRes.ok || !uploadJson.ok || !uploadJson.url) {
+        throw new Error(uploadJson.message || "Failed to upload profile photo.");
+      }
+
+      syncUploadedPhoto(uploadJson.url);
+      setPendingPhotoFile(null);
+      setPendingPhotoPreview(null);
+      toast.success("Profile photo uploaded successfully!");
+    } catch (err) {
+      toast.error(err.message || "Failed to upload profile photo.");
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
+  const handleCancelPendingPhoto = () => {
+    if (isUploadingPhoto) return;
+    setPendingPhotoFile(null);
+    setPendingPhotoPreview(null);
   };
 
   // Jump to specific field from completion modal
@@ -232,6 +296,7 @@ export default function StudentProfilePage() {
 
   // Section 1: Save Student Profile & Name
   const handleSaveProfileSection = async () => {
+    if (isSavingSection || isUploadingPhoto) return;
     try {
       setIsSavingSection("profile");
 
@@ -322,6 +387,9 @@ export default function StudentProfilePage() {
       }
 
       await updateMutation.mutateAsync({ studentId, patch });
+      if (finalPhotoUrl) {
+        syncUploadedPhoto(finalPhotoUrl);
+      }
       setPendingPhotoFile(null);
       setPendingPhotoPreview(null);
       setIsEditingProfile(false);
@@ -466,13 +534,19 @@ export default function StudentProfilePage() {
   const regNo = profile?.regNo || profile?.regNumber || "—";
   const roomNo = profile?.roomNumber || profile?.room || profile?.roomNo || "—";
   const studentUid = profile?.studentId || user?.studentId || studentId;
-  const hasPhoto = Boolean(pendingPhotoPreview || profile?.photo || profile?.photoDataUrl);
   const studentInitials = useMemo(() => getInitials(studentName), [studentName]);
   const activePhoto =
     pendingPhotoPreview ||
     profile?.photo ||
     profile?.photoDataUrl ||
     "";
+  const [photoLoadError, setPhotoLoadError] = useState(false);
+  const [prevActivePhoto, setPrevActivePhoto] = useState(activePhoto);
+  if (activePhoto !== prevActivePhoto) {
+    setPrevActivePhoto(activePhoto);
+    setPhotoLoadError(false);
+  }
+  const hasPhoto = Boolean(activePhoto) && !photoLoadError;
 
   // SVG Circular Ring Constants
   const ringRadius = 50;
@@ -571,26 +645,34 @@ export default function StudentProfilePage() {
           {/* ===================================================== */}
           {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
-          <div className="flex flex-col items-center justify-center shrink-0 w-20 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
+          <div className="flex flex-col items-center justify-center shrink-0 w-24 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center gap-2">
             <div
+              role="button"
+              tabIndex={0}
+              data-testid="student-profile-photo-trigger"
               className={cn(
-                "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group",
-                isEditingProfile && "cursor-pointer"
+                "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group cursor-pointer",
+                isUploadingPhoto && "opacity-70 cursor-wait"
               )}
               onClick={() => {
-                if (isEditingProfile) {
+                if (!isUploadingPhoto) {
                   fileInputRef.current?.click();
-                } else {
-                  setShowCompletionModal(true);
                 }
               }}
-              title={isEditingProfile ? "Click to change photo" : "Click to view completion details"}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && !isUploadingPhoto) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              title="Click to change profile photo"
             >
               {hasPhoto ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={activePhoto}
                   alt={formattedDisplayName}
+                  onError={() => setPhotoLoadError(true)}
                   className="w-full h-full object-cover object-center"
                 />
               ) : (
@@ -604,17 +686,66 @@ export default function StudentProfilePage() {
 
               {pendingPhotoPreview && (
                 <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9px] sm:text-xs font-extrabold bg-primary text-white shadow border border-white animate-pulse">
-                  Pending
+                  Preview
                 </span>
               )}
 
-              {/* Edit Mode Camera Overlay */}
-              {isEditingProfile && (
-                <div className="absolute inset-0 bg-black/35 flex items-center justify-center transition opacity-90 hover:opacity-100">
-                  <Camera className="w-6 h-6 sm:w-8 sm:h-8 text-white drop-shadow" />
-                </div>
-              )}
+              {/* Camera Overlay on hover or edit mode */}
+              <div
+                className={cn(
+                  "absolute inset-0 bg-black/35 flex items-center justify-center transition-opacity",
+                  isEditingProfile ? "opacity-90 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                )}
+              >
+                <Camera className="w-6 h-6 sm:w-8 sm:h-8 text-white drop-shadow" />
+              </div>
             </div>
+
+            {/* Direct Photo Edit / Upload / Cancel Actions */}
+            {pendingPhotoFile ? (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 w-full">
+                <button
+                  type="button"
+                  data-testid="upload-profile-photo-btn"
+                  onClick={handleUploadPendingPhoto}
+                  disabled={isUploadingPhoto}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white hover:bg-primary-hover text-[11px] sm:text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  {isUploadingPhoto ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Uploading...
+                    </>
+                  ) : (
+                    "Upload"
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="cancel-profile-photo-btn"
+                  onClick={handleCancelPendingPhoto}
+                  disabled={isUploadingPhoto}
+                  className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-[11px] sm:text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="edit-profile-photo-btn"
+                onClick={() => {
+                  if (!isUploadingPhoto) {
+                    fileInputRef.current?.click();
+                  }
+                }}
+                disabled={isUploadingPhoto}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] sm:text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+              >
+                <Camera className="w-3 h-3 text-primary" />
+                {hasPhoto ? "Change Photo" : "Edit Photo"}
+              </button>
+            )}
 
             {/* Hidden file input */}
             <input

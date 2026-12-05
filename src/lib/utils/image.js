@@ -88,12 +88,11 @@ export async function validatePhotoFile(file) {
     };
   }
 
-  // 3. File Size Validation (Max 15 MB / Standard 5 MB)
-  const maxBytes = 15 * 1024 * 1024;
-  if (file.size > maxBytes) {
+  // 3. File Size Validation (Strict 5 MB limit)
+  if (file.size > MAX_PROFILE_PHOTO_BYTES) {
     return {
       valid: false,
-      error: `File is too large (${formatBytes(file.size)}). Maximum is 15 MB.`,
+      error: `File is too large (${formatBytes(file.size)}). Maximum is 5 MB.`,
       size: file.size,
     };
   }
