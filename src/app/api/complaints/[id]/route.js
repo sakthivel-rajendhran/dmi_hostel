@@ -12,6 +12,7 @@ import {
 } from "@/lib/server/outpassHelpers.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { deleteCloudinaryAsset } from "@/lib/server/cloudinary.js";
 import {
   ensureComplaintTables,
   parseSessionCookie,
@@ -565,6 +566,9 @@ export async function PATCH(request, context) {
       lockedComplaint = locked;
     } catch (txErr) {
       await conn.rollback();
+      if (resolutionPhoto?.publicId) {
+        await deleteCloudinaryAsset(resolutionPhoto.publicId);
+      }
       throw txErr;
     } finally {
       conn.release();

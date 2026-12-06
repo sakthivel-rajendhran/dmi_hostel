@@ -121,7 +121,8 @@ export default function StudentComplaintsPage() {
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    if (!["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(String(file.type).toLowerCase())) {
+      e.target.value = "";
       toast.error("Only JPG, PNG, or WEBP images are allowed.");
       return;
     }

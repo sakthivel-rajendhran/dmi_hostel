@@ -597,77 +597,32 @@ export default function StudentProfilePage() {
           {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
           <div className="flex flex-col items-center justify-center shrink-0 w-20 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
-            <div className="relative">
-              <div
-                role="button"
-                tabIndex={0}
-                data-testid="student-profile-photo-trigger"
-                className={cn(
-                  "relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square group cursor-pointer",
-                  isUploadingPhoto && "opacity-75 cursor-wait"
-                )}
-                onClick={() => {
-                  if (!isUploadingPhoto) {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if ((e.key === "Enter" || e.key === " ") && !isUploadingPhoto) {
-                    e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                title="Click to update profile photo"
-              >
-                {hasPhoto ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={activePhoto}
-                    alt={formattedDisplayName}
-                    onError={() => setPhotoLoadError(true)}
-                    className="w-full h-full object-cover object-center"
-                  />
-                ) : (
-                  <div
-                    data-testid="student-initials-fallback"
-                    className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
-                  >
-                    {studentInitials}
-                  </div>
-                )}
+            <div
+              data-testid="student-profile-photo-display"
+              className="relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square"
+            >
+              {hasPhoto ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={activePhoto}
+                  alt={formattedDisplayName}
+                  onError={() => setPhotoLoadError(true)}
+                  className="w-full h-full object-cover object-center"
+                />
+              ) : (
+                <div
+                  data-testid="student-initials-fallback"
+                  className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
+                >
+                  {studentInitials}
+                </div>
+              )}
 
-                {/* Uploading / Hover Overlay */}
-                {isUploadingPhoto ? (
-                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                    <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
-                  </div>
-                ) : (
-                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                    <Pencil className="w-5 h-5 sm:w-7 sm:h-7 text-white drop-shadow" />
-                  </div>
-                )}
-              </div>
-
-              {/* Pencil Edit Icon Badge */}
-              <button
-                type="button"
-                data-testid="edit-profile-photo-pencil"
-                onClick={() => {
-                  if (!isUploadingPhoto) {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                disabled={isUploadingPhoto}
-                aria-label="Edit profile photo"
-                title="Edit profile photo"
-                className="absolute bottom-0 right-0 sm:bottom-2 sm:right-2 w-7 h-7 sm:w-10 sm:h-10 rounded-full bg-primary text-white hover:bg-primary-hover border-2 border-white shadow-md flex items-center justify-center transition cursor-pointer disabled:opacity-60"
-              >
-                {isUploadingPhoto ? (
-                  <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" />
-                ) : (
-                  <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                )}
-              </button>
+              {isUploadingPhoto && (
+                <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
+                </div>
+              )}
             </div>
 
             {/* Hidden file input */}
@@ -937,12 +892,22 @@ export default function StudentProfilePage() {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setIsEditingProfile(true)}
+                    data-testid="personal-info-pencil-btn"
+                    onClick={() => {
+                      setIsEditingProfile(true);
+                      if (!isUploadingPhoto) {
+                        fileInputRef.current?.click();
+                      }
+                    }}
                     aria-label="Edit Student Profile"
-                    title="Edit Student Profile"
+                    title="Edit Student Profile & Photo"
                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-slate-100 border border-slate-200/90 shadow-xs flex items-center justify-center text-slate-600 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    {isUploadingPhoto ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                    ) : (
+                      <Pencil className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 </div>
 

@@ -297,6 +297,7 @@ export default function StudentApplyPage() {
 
   // Execute actual submission after modal confirm
   const handleFinalSubmit = async () => {
+    if (applyMutation.isPending) return;
     const data = watch();
     setShowConfirmModal(false);
 

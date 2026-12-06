@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { v2 as cloudinary } from "cloudinary";
 
 function configureCloudinary() {
@@ -10,6 +11,7 @@ function configureCloudinary() {
 }
 
 export const STUDENT_PROFILE_FOLDER = "hostel-management/student-profiles";
+export const COMPLAINT_IMAGE_FOLDER = "hostel-management/complaints";
 
 /**
  * Check if Cloudinary credentials are configured and non-placeholder.
@@ -99,6 +101,58 @@ export function uploadStudentProfileToCloudinary(buffer, { studentId }) {
         allowed_formats: ["jpg", "jpeg", "png", "webp"],
         transformation: [
           { width: 800, height: 800, crop: "limit" },
+          { quality: "auto", fetch_format: "auto" },
+        ],
+      },
+      (error, result) => {
+        if (error || !result?.secure_url) {
+          return reject(error || new Error("Cloudinary upload did not return a secure URL."));
+        }
+        resolve({
+          secureUrl: result.secure_url,
+          publicId: result.public_id,
+          format: result.format || "webp",
+          bytes: result.bytes || buffer.length,
+          width: result.width || 0,
+          height: result.height || 0,
+        });
+      }
+    );
+
+    uploadStream.end(buffer);
+  });
+}
+
+/**
+ * Upload a validated complaint image buffer to Cloudinary.
+ *
+ * @param {Buffer} buffer
+ * @param {{ prefix?: string }} options
+ * @returns {Promise<{ secureUrl: string, publicId: string, format: string, bytes: number, width: number, height: number }>}
+ */
+export function uploadComplaintImageToCloudinary(buffer, { prefix = "complaint" } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!isCloudinaryConfigured()) {
+      return reject(
+        new Error(
+          "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET."
+        )
+      );
+    }
+
+    configureCloudinary();
+
+    const safePrefix = String(prefix || "complaint").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const publicId = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder: COMPLAINT_IMAGE_FOLDER,
+        public_id: publicId,
+        resource_type: "image",
+        allowed_formats: ["jpg", "jpeg", "png", "webp"],
+        transformation: [
+          { width: 1200, height: 1200, crop: "limit" },
           { quality: "auto", fetch_format: "auto" },
         ],
       },

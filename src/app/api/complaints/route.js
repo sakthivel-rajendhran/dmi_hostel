@@ -11,6 +11,7 @@ import {
 } from "@/lib/server/outpassHelpers.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { deleteCloudinaryAsset } from "@/lib/server/cloudinary.js";
 import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
@@ -339,6 +340,9 @@ export async function POST(request) {
       await conn.commit();
     } catch (txErr) {
       await conn.rollback();
+      if (uploadedPhoto?.publicId) {
+        await deleteCloudinaryAsset(uploadedPhoto.publicId);
+      }
       throw txErr;
     } finally {
       conn.release();

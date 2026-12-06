@@ -1,9 +1,9 @@
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { resolveStudentHostel } from "@/lib/auth/wardenSession.js";
+import { getImageDimensions } from "@/lib/utils/image-dimensions.js";
+import { uploadComplaintImageToCloudinary } from "@/lib/server/cloudinary.js";
 
 export const COMPLAINT_CATEGORIES = [
   "Electrical Problems",
@@ -196,7 +196,7 @@ export async function getAuthenticatedStudent(request) {
 }
 
 /**
- * Validate and persist an uploaded image (File/Blob or base64 data URL) to public/uploads/complaints.
+ * Validate and persist an uploaded complaint image (File/Blob or base64 data URL) to Cloudinary.
  */
 export async function saveComplaintImage(input, prefix = "complaint", options = {}) {
   if (!input) return null;
@@ -236,16 +236,18 @@ export async function saveComplaintImage(input, prefix = "complaint", options = 
     throw new Error(`Image size exceeds the ${maxMb} MB limit.`);
   }
 
-  const ext = ALLOWED_IMAGE_MIMES[mimeType];
-  const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
-  const uploadDir = path.join(process.cwd(), "public", "uploads", "complaints");
-  fs.mkdirSync(uploadDir, { recursive: true });
-  fs.writeFileSync(path.join(uploadDir, filename), buffer);
+  const dimensions = getImageDimensions(buffer);
+  if (!dimensions || !dimensions.width || !dimensions.height) {
+    throw new Error("Invalid or corrupted image file content. Please upload a valid JPG, PNG, or WEBP image.");
+  }
+
+  const uploaded = await uploadComplaintImageToCloudinary(buffer, { prefix });
 
   return {
-    fileUrl: `/uploads/complaints/${filename}`,
+    fileUrl: uploaded.secureUrl,
+    publicId: uploaded.publicId,
     mimeType,
-    fileSize: buffer.length,
+    fileSize: uploaded.bytes || buffer.length,
   };
 }
 
