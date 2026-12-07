@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { formatTime12h } from "@/lib/utils/format.js";
 
 // Student ID Regex Schema (Supports CSE0401/MECH0303/CSE04100 and legacy CSE01/CSE-3-001)
 export const studentIdSchema = z
@@ -280,7 +281,7 @@ export const localPassSchema = z
       return data.returnTime <= (WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00");
     },
     {
-      message: `Local pass return must be at or before ${WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00"}`,
+      message: `Local pass return must be at or before ${formatTime12h(WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00")}`,
       path: ["returnTime"],
     }
   );

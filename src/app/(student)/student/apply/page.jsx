@@ -37,10 +37,11 @@ import { passService } from "@/lib/services/passService.js";
 import { localPassSchema, homePassSchema } from "@/lib/validators.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 import { PASS_STATUSES } from "@/config/status.js";
-import { formatDateTime } from "@/lib/utils/format.js";
+import { formatDateTime, formatTime12h } from "@/lib/utils/format.js";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
+import { TimeInput12h } from "@/components/ui/TimeInput12h.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
 import { Checkbox } from "@/components/ui/Checkbox.jsx";
 import { Switch } from "@/components/ui/Switch.jsx";
@@ -119,6 +120,7 @@ export default function StudentApplyPage() {
 
   const {
     register,
+    control,
     handleSubmit,
     setValue,
     watch,
@@ -707,10 +709,18 @@ export default function StudentApplyPage() {
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Exit Time
                       </label>
-                      <input
-                        type="time"
-                        {...register("exitTime")}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+                      <Controller
+                        name="exitTime"
+                        control={control}
+                        render={({ field }) => (
+                          <TimeInput12h
+                            value={field.value}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ariaLabelPrefix="Exit time"
+                          />
+                        )}
                       />
                       {errors.exitTime && (
                         <p className="text-[11px] text-red-500 mt-1 font-semibold">{errors.exitTime.message}</p>
@@ -721,11 +731,18 @@ export default function StudentApplyPage() {
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Expected Return
                       </label>
-                      <input
-                        type="time"
-                        max={WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00"}
-                        {...register("returnTime")}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+                      <Controller
+                        name="returnTime"
+                        control={control}
+                        render={({ field }) => (
+                          <TimeInput12h
+                            value={field.value}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ariaLabelPrefix="Expected return time"
+                          />
+                        )}
                       />
                       {errors.returnTime && (
                         <p className="text-[11px] text-red-500 mt-1 font-semibold">{errors.returnTime.message}</p>
@@ -736,7 +753,7 @@ export default function StudentApplyPage() {
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-100/60 dark:bg-slate-800/50 p-2.5 rounded-xl">
                     Notice: All local passes must check back in through the security gate by{" "}
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00"} (9:00 PM)
+                      {formatTime12h(WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00")}
                     </span>
                     .
                   </div>
@@ -764,11 +781,22 @@ export default function StudentApplyPage() {
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Exit Time
                       </label>
-                      <input
-                        type="time"
-                        {...register("exitTime")}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+                      <Controller
+                        name="exitTime"
+                        control={control}
+                        render={({ field }) => (
+                          <TimeInput12h
+                            value={field.value}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ariaLabelPrefix="Exit time"
+                          />
+                        )}
                       />
+                      {errors.exitTime && (
+                        <p className="text-[11px] text-red-500 mt-1 font-semibold">{errors.exitTime.message}</p>
+                      )}
                     </div>
                   </div>
 
@@ -792,11 +820,22 @@ export default function StudentApplyPage() {
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                         Expected Return Time
                       </label>
-                      <input
-                        type="time"
-                        {...register("returnTime")}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary"
+                      <Controller
+                        name="returnTime"
+                        control={control}
+                        render={({ field }) => (
+                          <TimeInput12h
+                            value={field.value}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ariaLabelPrefix="Expected return time"
+                          />
+                        )}
                       />
+                      {errors.returnTime && (
+                        <p className="text-[11px] text-red-500 mt-1 font-semibold">{errors.returnTime.message}</p>
+                      )}
                     </div>
                   </div>
 
@@ -1109,16 +1148,16 @@ export default function StudentApplyPage() {
                     <span className="text-slate-500 shrink-0">Departure:</span>
                     <span className="font-medium text-slate-800 dark:text-slate-200 text-right">
                       {isLocal
-                        ? `${watchDate || todayStr} at ${watchExitTime}`
-                        : `${watchFromDate || todayStr} at ${watchExitTime}`}
+                        ? `${watchDate || todayStr} at ${formatTime12h(watchExitTime)}`
+                        : `${watchFromDate || todayStr} at ${formatTime12h(watchExitTime)}`}
                     </span>
                   </div>
                   <div className="flex justify-between items-start gap-2">
                     <span className="text-slate-500 shrink-0">Expected Return:</span>
                     <span className="font-medium text-slate-800 dark:text-slate-200 text-right">
                       {isLocal
-                        ? `${watchDate || todayStr} at ${watchReturnTime}`
-                        : `${watchToDate || todayStr} at ${watchReturnTime}`}
+                        ? `${watchDate || todayStr} at ${formatTime12h(watchReturnTime)}`
+                        : `${watchToDate || todayStr} at ${formatTime12h(watchReturnTime)}`}
                     </span>
                   </div>
                   <div className="flex justify-between items-start gap-2">
@@ -1164,7 +1203,9 @@ export default function StudentApplyPage() {
               {urlEditPassId ? `Edit ${passType}` : passType}
             </span>
             <span className="text-[10px] text-slate-500 truncate block">
-              {isLocal ? "Curfew: 9:00 PM" : `${watchFromDate || "Today"} → ${watchToDate || "Return"}`}
+              {isLocal
+                ? `Curfew: ${formatTime12h(WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00")}`
+                : `${watchFromDate || "Today"} → ${watchToDate || "Return"}`}
             </span>
           </div>
 
@@ -1206,13 +1247,17 @@ export default function StudentApplyPage() {
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Departure:</span>
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {isLocal ? `${watchDate} at ${watchExitTime}` : `${watchFromDate} at ${watchExitTime}`}
+                {isLocal
+                  ? `${watchDate} at ${formatTime12h(watchExitTime)}`
+                  : `${watchFromDate} at ${formatTime12h(watchExitTime)}`}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Expected Return:</span>
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {isLocal ? `${watchDate} at ${watchReturnTime}` : `${watchToDate} at ${watchReturnTime}`}
+                {isLocal
+                  ? `${watchDate} at ${formatTime12h(watchReturnTime)}`
+                  : `${watchToDate} at ${formatTime12h(watchReturnTime)}`}
               </span>
             </div>
             <div className="flex items-center justify-between">

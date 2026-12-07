@@ -12,6 +12,7 @@ import { simulateLatency, successResponse, errorResponse, paginate } from "./bas
 import { getCurrentSession } from "./authService.js";
 import { getPolicy } from "./settingsService.js";
 import { isLetterSatisfied } from "./letterService.js";
+import { formatTime12h } from "@/lib/utils/format.js";
 
 /**
  * List passes with filtering, search and pagination
@@ -181,7 +182,7 @@ export async function checkEligibility({ studentId, type = "Local Pass", from, t
       cutoffTime.setHours(cutoffH, cutoffM, 0, 0);
 
       if (toDate.getTime() > cutoffTime.getTime()) {
-        reasons.push(`Local passes must return by ${WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00"} (9:00 PM).`);
+        reasons.push(`Local passes must return by ${formatTime12h(WORKFLOW_CONFIG.localPassLatestReturnTime || "21:00")}.`);
       }
     } else if (isHome) {
       // 4. Home Pass: UNLIMITED applications (no daily, weekly, monthly, or yearly limit)

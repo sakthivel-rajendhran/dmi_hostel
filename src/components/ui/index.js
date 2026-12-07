@@ -1,6 +1,7 @@
 export * from "./Button.jsx";
 export * from "./IconButton.jsx";
 export * from "./Input.jsx";
+export * from "./TimeInput12h.jsx";
 export * from "./PasswordInput.jsx";
 export * from "./SearchInput.jsx";
 export * from "./Textarea.jsx";
