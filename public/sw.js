@@ -3,7 +3,7 @@
  * Version: 1.0.0
  */
 
-const CACHE_VERSION = "dmi-hostel-v1.0.0";
+const CACHE_VERSION = "dmi-hostel-v1.0.1";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const DYNAMIC_CACHE = `${CACHE_VERSION}-dynamic`;
 
@@ -112,4 +112,76 @@ self.addEventListener("fetch", (event) => {
       })
     );
   }
+});
+
+// Background Web Push Notification Listener
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "DMI Hostel Update",
+    body: "You have a new hostel notification.",
+    icon: "/icons/icon-192x192.png",
+    badge: "/icons/icon-192x192.png",
+    url: "/student/notifications",
+    tag: "dmi-hostel-notification",
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        ...payload,
+        ...parsed,
+        body: parsed.body || parsed.message || payload.body,
+      };
+    } catch {
+      const text = event.data.text();
+      if (text) {
+        payload.body = text;
+      }
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: payload.icon || "/icons/icon-192x192.png",
+    badge: payload.badge || "/icons/icon-192x192.png",
+    tag: payload.tag || "dmi-hostel-notification",
+    renotify: true,
+    data: {
+      url: payload.url || "/student/notifications",
+      passId: payload.passId || null,
+      type: payload.type || "info",
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(payload.title, options));
+});
+
+// Open relevant portal route when user clicks a push notification
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+
+  const targetUrl = event.notification?.data?.url || "/student/notifications";
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin === self.location.origin && "focus" in client) {
+            if ("navigate" in client && clientUrl.pathname !== targetUrl) {
+              client.navigate(targetUrl).catch(() => {});
+            }
+            return client.focus();
+          }
+        } catch {
+          // ignore invalid client URL
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

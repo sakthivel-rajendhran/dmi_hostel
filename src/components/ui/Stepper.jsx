@@ -52,12 +52,12 @@ export function Stepper({ steps, currentStepIndex, onStepClick, className = "" }
                 {/* Step Label */}
                 <span
                   className={cn(
-                    "text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors duration-150",
+                    "text-[10px] sm:text-xs font-semibold whitespace-nowrap transition-colors duration-150",
                     isCurrent
-                      ? "text-indigo-600 dark:text-indigo-400 font-bold"
+                      ? "text-indigo-600 dark:text-indigo-400 font-bold inline"
                       : isCompleted
-                      ? "text-slate-700 dark:text-slate-300"
-                      : "text-slate-400 dark:text-slate-500"
+                      ? "text-slate-700 dark:text-slate-300 hidden min-[440px]:inline"
+                      : "text-slate-400 dark:text-slate-500 hidden min-[440px]:inline"
                   )}
                 >
                   <span className="hidden sm:inline">{step.label}</span>

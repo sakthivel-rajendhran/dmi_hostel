@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSafeSearchParams } from "@/hooks/useSafeSearchParams.js";
 import {
   BarChart,
   Bar,
@@ -46,8 +46,8 @@ import { formatDateTime, formatDate } from "@/lib/utils/format.js";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils/cn.js";
 
-export function LateReturnsAudit({ role = "principal" }) {
-  const searchParams = useSearchParams();
+export function LateReturnsAudit({ role = "correspondent" }) {
+  const searchParams = useSafeSearchParams();
   const initialTab = searchParams.get("tab") || "overdue_now";
 
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -207,9 +207,6 @@ export function LateReturnsAudit({ role = "principal" }) {
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Late Returns & Curfew Compliance Audit
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Read-only institutional audit of curfew violations, lateness duration & repeat offenders
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

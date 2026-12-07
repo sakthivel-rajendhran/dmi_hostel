@@ -1,40 +1,113 @@
 /**
- * Push Notification Service (Stub)
- * Handles browser notification permissions and device push token registration.
- *
- * TODO(BACKEND): Replace client stubs with Firebase Cloud Messaging (FCM) Web SDK:
- * 1. Initialize Firebase app with `initializeApp(firebaseConfig)`
- * 2. Retrieve FCM registration token via `getToken(messaging, { vapidKey })`
- * 3. Persist registration token in Supabase table `fcm_device_tokens(user_id, token, platform, updated_at)`
- * 4. Trigger server-side push messages via Firebase Admin SDK in Edge Functions / pg_cron jobs.
+ * Real Web Push Notification Service (VAPID + Service Worker + MySQL)
+ * Handles explicit user opt-in/opt-out and device push subscriptions without duplicate SW registrations.
  */
 
-import { simulateLatency, successResponse, errorResponse } from "./base.js";
+import { successResponse, errorResponse } from "./base.js";
 
-const PUSH_STORAGE_KEY = "dmi_push_subscribed_mock";
+const ENV_VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
 
-/**
- * Checks whether browser push notifications are supported
- * @returns {boolean}
- */
 export function isSupported() {
   if (typeof window === "undefined") return false;
-  return "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+  return (
+    "Notification" in window &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window
+  );
 }
 
-/**
- * Gets current notification permission status ('default' | 'granted' | 'denied')
- * @returns {NotificationPermission|'unsupported'}
- */
 export function getPermission() {
   if (!isSupported()) return "unsupported";
   return Notification.permission;
 }
 
-/**
- * Requests permission from the user to display notifications
- * @returns {Promise<{ ok: boolean, permission: string }>}
- */
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function getServiceWorkerRegistration() {
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+    throw new Error("Service workers are not supported in this browser.");
+  }
+
+  let reg = await navigator.serviceWorker.getRegistration("/");
+  if (!reg) {
+    reg = await navigator.serviceWorker.register("/sw.js");
+  }
+  await navigator.serviceWorker.ready;
+  return reg;
+}
+
+export async function getCurrentSubscription() {
+  if (!isSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    if (!reg) return null;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+export async function getStatus() {
+  const supported = isSupported();
+  const permission = getPermission();
+
+  if (!supported) {
+    return successResponse({
+      supported: false,
+      permission: "unsupported",
+      subscribed: false,
+      hasCurrentDevice: false,
+      deviceCount: 0,
+    });
+  }
+
+  try {
+    const localSub = await getCurrentSubscription();
+    const endpointParam = localSub?.endpoint ? `?endpoint=${encodeURIComponent(localSub.endpoint)}` : "";
+    const res = await fetch(`/api/push/subscribe${endpointParam}`, {
+      method: "GET",
+      credentials: "include",
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      const serverData = json?.data || {};
+      const hasCurrentDevice = Boolean(localSub && serverData.hasCurrentDevice);
+      return successResponse({
+        supported: true,
+        permission,
+        subscribed: Boolean(serverData.subscribed),
+        hasCurrentDevice,
+        hasLocalBrowserSub: Boolean(localSub),
+        deviceCount: Number(serverData.deviceCount || 0),
+        publicKey: json?.publicKey || serverData.publicKey || ENV_VAPID_PUBLIC_KEY,
+      });
+    }
+  } catch {
+    // non-fatal network fallback
+  }
+
+  const localSub = await getCurrentSubscription();
+  return successResponse({
+    supported: true,
+    permission,
+    subscribed: Boolean(localSub && permission === "granted"),
+    hasCurrentDevice: Boolean(localSub && permission === "granted"),
+    hasLocalBrowserSub: Boolean(localSub),
+    deviceCount: localSub ? 1 : 0,
+    publicKey: ENV_VAPID_PUBLIC_KEY,
+  });
+}
+
 export async function requestPermission() {
   if (!isSupported()) {
     return errorResponse("UNSUPPORTED", "Push notifications are not supported on this browser.");
@@ -44,77 +117,117 @@ export async function requestPermission() {
     const permission = await Notification.requestPermission();
     return successResponse({ permission });
   } catch (err) {
-    return errorResponse("PERMISSION_ERROR", err.message || "Failed to request notification permission");
+    return errorResponse("PERMISSION_ERROR", err.message || "Failed to request notification permission.");
   }
 }
 
-/**
- * Subscribes current device to institutional push notifications
- * @returns {Promise<{ ok: boolean, data?: { token: string }, error?: string }>}
- */
 export async function subscribe() {
-  await simulateLatency(300, 600);
-
   if (!isSupported()) {
-    return errorResponse("UNSUPPORTED", "Push notifications are not supported on this device.");
+    return errorResponse("UNSUPPORTED", "Push notifications are not supported on this device/browser.");
   }
 
-  const permission = Notification.permission;
+  let permission = Notification.permission;
+  if (permission === "denied") {
+    return errorResponse(
+      "PERMISSION_DENIED",
+      "Notifications are blocked in your browser settings. Please allow notifications for this site to receive alerts."
+    );
+  }
+
   if (permission !== "granted") {
-    const req = await requestPermission();
-    if (req.permission !== "granted") {
-      return errorResponse("PERMISSION_DENIED", "Notification permission was not granted by user.");
+    const req = await Notification.requestPermission();
+    permission = req;
+    if (permission !== "granted") {
+      return errorResponse("PERMISSION_DENIED", "Notification permission was not granted.");
     }
   }
 
-  // TODO(BACKEND): replace mock token with FCM token generation:
-  // const token = await getToken(messaging, { vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY });
-  // await supabase.from('fcm_device_tokens').upsert({ user_id, token, platform: 'web' });
+  try {
+    const reg = await getServiceWorkerRegistration();
 
-  const mockFcmToken = `fcm_token_mock_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-  if (typeof window !== "undefined") {
-    localStorage.setItem(PUSH_STORAGE_KEY, "true");
+    let publicKey = ENV_VAPID_PUBLIC_KEY;
+    if (!publicKey) {
+      const statusRes = await fetch("/api/push/subscribe", { method: "GET", credentials: "include" });
+      if (statusRes.ok) {
+        const statusJson = await statusRes.json();
+        publicKey = statusJson?.publicKey || statusJson?.data?.publicKey || "";
+      }
+    }
+
+    if (!publicKey) {
+      return errorResponse("VAPID_MISSING", "Push notification server key is not configured.");
+    }
+
+    let pushSub = await reg.pushManager.getSubscription();
+    if (!pushSub) {
+      pushSub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+
+    const res = await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ subscription: pushSub.toJSON() }),
+    });
+
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      return errorResponse(json.code || "SUBSCRIBE_FAILED", json.message || "Failed to register notification subscription.");
+    }
+
+    return successResponse({
+      subscribed: true,
+      hasCurrentDevice: true,
+      deviceCount: json?.data?.deviceCount || 1,
+      permission,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    return errorResponse("SUBSCRIBE_ERROR", err.message || "Could not enable push notifications.");
   }
-
-  return successResponse({
-    token: mockFcmToken,
-    subscribed: true,
-    timestamp: new Date().toISOString(),
-  });
 }
 
-/**
- * Unsubscribes current device from institutional push notifications
- * @returns {Promise<{ ok: boolean }>}
- */
 export async function unsubscribe() {
-  await simulateLatency(200, 400);
-
-  // TODO(BACKEND): delete token from `fcm_device_tokens` table via Supabase RPC
-
-  if (typeof window !== "undefined") {
-    localStorage.removeItem(PUSH_STORAGE_KEY);
+  if (!isSupported()) {
+    return errorResponse("UNSUPPORTED", "Push notifications are not supported on this browser.");
   }
 
-  return successResponse({ unsubscribed: true });
-}
+  try {
+    const localSub = await getCurrentSubscription();
+    const endpoint = localSub?.endpoint || "";
 
-/**
- * Checks whether user has enabled push notifications in mock store
- * @returns {boolean}
- */
-export function isSubscribed() {
-  if (typeof window === "undefined") return false;
-  return localStorage.getItem(PUSH_STORAGE_KEY) === "true";
+    await fetch("/api/push/unsubscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ endpoint }),
+    }).catch(() => {});
+
+    if (localSub) {
+      await localSub.unsubscribe().catch(() => {});
+    }
+
+    return successResponse({
+      unsubscribed: true,
+      subscribed: false,
+      hasCurrentDevice: false,
+    });
+  } catch (err) {
+    return errorResponse("UNSUBSCRIBE_ERROR", err.message || "Failed to disable notifications.");
+  }
 }
 
 export const pushService = {
   isSupported,
   getPermission,
+  getStatus,
+  getCurrentSubscription,
   requestPermission,
   subscribe,
   unsubscribe,
-  isSubscribed,
 };
 
 export default pushService;

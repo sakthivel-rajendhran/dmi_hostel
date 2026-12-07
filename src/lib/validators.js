@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 
-// Student ID Regex Schema (e.g. CSE-3-001)
+// Student ID Regex Schema (Supports CSE0401/MECH0303/CSE04100 and legacy CSE01/CSE-3-001)
 export const studentIdSchema = z
   .string()
   .trim()
   .min(1, "Student ID is required")
   .regex(
-    /^[A-Z]{2,6}-[1-4]-\d{3}$/,
-    "Use the format DEPT-YEAR-NUMBER, e.g. CSE-3-001"
+    /(^[A-Z&]{2,6}\d{2,}$)|(^[A-Z&]{2,6}-[1-4]-\d{3}$)/,
+    "Use format DEPT-YEAR-SEQ (e.g. CSE0401, MECH0303)"
   );
 
 // Gmail / Official Staff Email Schema
@@ -34,6 +34,13 @@ export const phoneSchema = z
 
 export const indianPhoneSchema = phoneSchema;
 
+export const optionalIndianPhoneSchema = z
+  .string()
+  .trim()
+  .regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit Indian mobile number")
+  .or(z.literal(""))
+  .optional();
+
 // University Register / Roll Number Schema (6-15 uppercase alphanumeric chars)
 export const regNoSchema = z
   .string()
@@ -48,7 +55,6 @@ export const regNoSchema = z
  */
 const FLOOR_PREFIX_MAP = {
   GF: { prefix: "G", label: "Ground Floor", min: 1, max: 30 },
-  F1: { prefix: "1", label: "1st Floor", min: 101, max: 130 },
   F2: { prefix: "2", label: "2nd Floor", min: 201, max: 230 },
   F3: { prefix: "3", label: "3rd Floor", min: 301, max: 330 },
   F4: { prefix: "4", label: "4th Floor", min: 401, max: 430 },
@@ -102,7 +108,10 @@ export const step1Schema = z.object({
   email: gmailSchema,
   roomNo: roomNoSchema,
   phone: indianPhoneSchema,
-  dept: z.enum(["CSE", "IT", "ECE", "EEE", "MECH", "CIVIL", "AI&DS"], {
+  gender: z.enum(["Male", "Female"], {
+    errorMap: () => ({ message: "Please select your gender (Male or Female)" }),
+  }),
+  dept: z.enum(["CSE", "IT", "AI&DS", "AI&ML", "CIVIL", "ECE", "EEE", "MECH"], {
     message: "Select your engineering department",
   }),
   year: z.coerce.number().min(1).max(4),
@@ -220,9 +229,7 @@ export function getPasswordStrength(password = "") {
 }
 
 export const loginSchema = z.object({
-  role: z.enum(["student", "admin"]).optional(),
-  tab: z.enum(["student", "staff"]).optional(),
-  identifier: z.string().trim().min(1, "Identifier is required"),
+  identifier: z.string().trim().min(1, "Email Address or Login ID is required"),
   password: z.string().min(1, "Password is required"),
   rememberMe: z.boolean().default(true),
 });
@@ -243,9 +250,20 @@ export const localPassSchema = z
       .trim()
       .min(10, "Please provide a reason of at least 10 characters")
       .max(300, "Reason cannot exceed 300 characters"),
-    guardianPhone: indianPhoneSchema,
+    studentPhone: optionalIndianPhoneSchema,
+    guardianPhone: optionalIndianPhoneSchema,
     isEmergency: z.boolean().default(false),
   })
+  .refine(
+    (data) => {
+      const p = data.studentPhone || data.guardianPhone;
+      return Boolean(p && /^[6-9]\d{9}$/.test(p));
+    },
+    {
+      message: "Valid 10-digit Indian mobile number is required",
+      path: ["studentPhone"],
+    }
+  )
   .refine(
     (data) => {
       if (!data.exitTime || !data.returnTime) return true;
@@ -284,12 +302,23 @@ export const homePassSchema = z
       .trim()
       .min(10, "Please provide a reason of at least 10 characters")
       .max(300, "Reason cannot exceed 300 characters"),
-    guardianPhone: indianPhoneSchema,
+    studentPhone: optionalIndianPhoneSchema,
+    guardianPhone: optionalIndianPhoneSchema,
     guardianConsent: z.boolean().refine((val) => val === true, {
       message: "Guardian confirmation is required for Home Pass",
     }),
     isEmergency: z.boolean().default(false),
   })
+  .refine(
+    (data) => {
+      const p = data.studentPhone || data.guardianPhone;
+      return Boolean(p && /^[6-9]\d{9}$/.test(p));
+    },
+    {
+      message: "Valid 10-digit Indian mobile number is required",
+      path: ["studentPhone"],
+    }
+  )
   .refine(
     (data) => {
       if (!data.fromDate || !data.toDate) return true;
@@ -314,20 +343,60 @@ export const homePassSchema = z
     }
   );
 
-// Student Profile Form Schema (Updated Floor & Room format)
-export const studentProfileSchema = z.object({
-  name: nameSchema,
-  phone: indianPhoneSchema,
-  bloodGroup: z.string().min(1, "Select blood group"),
-  dob: z.string().optional(),
-  address: z.string().trim().min(5, "Home address must be at least 5 characters"),
-  floor: z.enum(["GF", "F2", "F3", "F4"]).optional().nullable(),
-  roomNumber: z.string().trim().optional().nullable(),
-  guardianName: nameSchema,
-  guardianRelation: z.string().min(1, "Guardian relation is required"),
-  guardianPhone: indianPhoneSchema,
-  guardianAltPhone: z.string().optional(),
-});
+// Student Profile Form Schema (12 required profile fields + optional Parent/Guardian Details)
+export const studentProfileSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").optional(),
+    email: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
+    collegeEmail: z.string().trim().email("Invalid email address").optional().or(z.literal("")),
+    phone: indianPhoneSchema,
+    gender: z.string().optional().or(z.literal("")),
+    department: z.string().optional(),
+    year: z
+      .union([z.number(), z.string()])
+      .optional()
+      .refine(
+        (v) => v === undefined || v === null || v === "" || [1, 2, 3, 4].includes(Number(String(v).replace(/\D/g, ""))),
+        "Please select a supported academic year (1st Year to 4th Year)"
+      ),
+    regNo: z.string().optional(),
+    roomNumber: z.string().trim().optional().nullable(),
+    bloodGroup: z.string().optional().or(z.literal("")),
+    dob: z.string().optional().or(z.literal("")),
+    address: z.string().optional().or(z.literal("")),
+    fatherName: z
+      .string()
+      .trim()
+      .max(50, "Max 50 characters")
+      .refine((v) => !v || v.length >= 2, "Father name must be at least 2 characters")
+      .optional()
+      .or(z.literal("")),
+    fatherPhone: optionalIndianPhoneSchema,
+    motherName: z
+      .string()
+      .trim()
+      .max(50, "Max 50 characters")
+      .refine((v) => !v || v.length >= 2, "Mother name must be at least 2 characters")
+      .optional()
+      .or(z.literal("")),
+    motherPhone: optionalIndianPhoneSchema,
+    guardianName: z.string().trim().max(50).optional().or(z.literal("")),
+    guardianPhone: optionalIndianPhoneSchema,
+    floor: z.string().optional().nullable(),
+    guardianRelation: z.string().optional(),
+    guardianAltPhone: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const studentPhone = data.phone ? data.phone.trim() : "";
+    const guardPhone = data.guardianPhone ? data.guardianPhone.trim() : "";
+    if (studentPhone && guardPhone && studentPhone === guardPhone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Parent / Guardian mobile number cannot be the same as the student's mobile number",
+        path: ["guardianPhone"],
+      });
+    }
+  });
 
 // WIZARD SCHEMAS
 // (Wizard Step 1: step1Schema is defined above with roomNo and phone)
@@ -423,7 +492,7 @@ export const forceChangePasswordSchema = z
     path: ["newPassword"],
   });
 
-export default {
+const validatorsModule = {
   studentIdSchema,
   gmailSchema,
   nameSchema,
@@ -452,3 +521,5 @@ export default {
   resetPasswordSchema,
   forceChangePasswordSchema,
 };
+
+export default validatorsModule;

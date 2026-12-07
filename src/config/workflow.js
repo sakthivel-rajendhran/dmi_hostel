@@ -16,8 +16,8 @@ export const WORKFLOW_CONFIG = {
   // Number of sequence digits
   seqDigits: 3,
 
-  // Maximum home outpasses permitted per student each calendar month
-  maxHomePassesPerMonth: 2,
+  // Home outpasses: Unlimited applications permitted at any time (no daily/monthly quota)
+  maxHomePassesPerMonth: null,
 
   // Maximum permissible consecutive days for a single home outpass
   maxHomePassDays: 15,
@@ -71,11 +71,12 @@ export const WORKFLOW_CONFIG = {
   departments: [
     { code: "CSE", name: "Computer Science & Engineering" },
     { code: "IT", name: "Information Technology" },
-    { code: "ECE", name: "Electronics & Communication Engineering" },
-    { code: "EEE", name: "Electrical & Electronics Engineering" },
-    { code: "MECH", name: "Mechanical Engineering" },
-    { code: "CIVIL", name: "Civil Engineering" },
     { code: "AI&DS", name: "Artificial Intelligence & Data Science" },
+    { code: "AI&ML", name: "Artificial Intelligence & Machine Learning" },
+    { code: "CIVIL", name: "Civil Engineering" },
+    { code: "MECH", name: "Mechanical Engineering" },
+    { code: "EEE", name: "Electrical and Electronics Engineering" },
+    { code: "ECE", name: "Electronics and Communication Engineering" },
   ],
 
   // Academic programmes
@@ -99,14 +100,10 @@ export const WORKFLOW_CONFIG = {
   // Operation 1: Switchable Room Allocation Mode ('student_enters' | 'warden_allocates')
   roomAllocationMode: "warden_allocates",
 
-  // Operation 2: Switchable Photo Upload Policy ('auto_compress' | 'reject')
-  photoPolicy: "auto_compress",
-
-  // Photo size limits (in bytes)
-  maxPhotoBytes: 1048576, // 1 MB (1,048,576 bytes) final stored limit
-  maxPhotoInputBytes: 15728640, // 15 MB (15,728,640 bytes) max input for auto-compress
+  // Photo Upload Policy & Size limits
+  photoPolicy: "crop_confirm",
+  maxPhotoBytes: 5242880, // 5 MB (5,242,880 bytes)
   photoMinPx: 200,
-  photoOutputPx: 400,
   photoAccept: ["image/jpeg", "image/png", "image/webp"],
 
   // Department insights thresholds (percentage)
@@ -118,7 +115,7 @@ export const WORKFLOW_CONFIG = {
   // Optional Module: Student Letter Approval (feature-flagged, OFF by default)
   studentLetters: {
     enabled: false,
-    approverMode: "either", // 'principal_only' | 'correspondent_only' | 'either' | 'both'
+    approverMode: "correspondent_only", // 'correspondent_only'
     letterApprovalRequired: false,
     requiredFor: ["home_over_days"],
     requiredHomeDays: 7,
@@ -132,5 +129,7 @@ export const WORKFLOW_CONFIG = {
     ],
   },
 };
+
+export const DEPARTMENT_CODES = WORKFLOW_CONFIG.departments.map((d) => d.code);
 
 export default WORKFLOW_CONFIG;

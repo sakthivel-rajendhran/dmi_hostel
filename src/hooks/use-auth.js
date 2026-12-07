@@ -17,7 +17,9 @@ export function useAuth() {
   }, []);
 
   useEffect(() => {
-    refreshSession();
+    const initTimer = setTimeout(() => {
+      refreshSession();
+    }, 0);
 
     // Listen for storage changes across tabs or dev panel switches
     const handleStorage = (e) => {
@@ -26,12 +28,24 @@ export function useAuth() {
       }
     };
     window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    window.addEventListener("dmi_session_updated", refreshSession);
+    return () => {
+      clearTimeout(initTimer);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("dmi_session_updated", refreshSession);
+    };
   }, [refreshSession]);
 
   const login = useCallback(
-    async (role, identifier, password) => {
-      const res = await authService.login({ role, identifier, password });
+    async (identifierOrOptions, legacyIdentifier, legacyPassword, legacyRemember = true) => {
+      const payload =
+        typeof identifierOrOptions === "object" && identifierOrOptions !== null
+          ? identifierOrOptions
+          : legacyPassword !== undefined
+          ? { identifier: legacyIdentifier, password: legacyPassword, rememberMe: legacyRemember }
+          : { identifier: identifierOrOptions, password: legacyIdentifier, rememberMe: true };
+
+      const res = await authService.login(payload);
       if (res.ok) {
         setSession(res.data);
         return { success: true, session: res.data };
@@ -44,7 +58,7 @@ export function useAuth() {
   const logout = useCallback(async () => {
     await authService.logout();
     setSession(null);
-    router.push("/");
+    router.push("/login");
   }, [router]);
 
   const switchRole = useCallback(

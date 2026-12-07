@@ -1,7 +1,7 @@
 /**
  * DMI College Hostel Management PWA - Permissions Matrix
  * Single source of truth for permission keys and role-based access control.
- * Strictly 6 discrete roles: student, warden, staff, hod, principal, correspondent.
+ * Strictly 5 discrete roles: student, warden, staff, hod, correspondent.
  */
 
 export const PERMISSIONS = {
@@ -79,14 +79,6 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.ANALYTICS_DEPT,
     PERMISSIONS.PROFILE_EDIT_OWN,
   ],
-  principal: [
-    PERMISSIONS.REPORTS_CAMPUS,
-    PERMISSIONS.REPORTS_EXPORT,
-    PERMISSIONS.SECURITY_LOG_VIEW,
-    PERMISSIONS.SECURITY_LOG_EXPORT,
-    PERMISSIONS.LETTERS_APPROVE,
-    PERMISSIONS.PROFILE_EDIT_OWN,
-  ],
   correspondent: [
     PERMISSIONS.REPORTS_CAMPUS,
     PERMISSIONS.REPORTS_EXPORT,
@@ -130,10 +122,12 @@ export function canAll(userOrRole, permissions = []) {
   return permissions.every((p) => can(userOrRole, p));
 }
 
-export default {
+const permissionsModule = {
   PERMISSIONS,
   ROLE_PERMISSIONS,
   can,
   canAny,
   canAll,
 };
+
+export default permissionsModule;

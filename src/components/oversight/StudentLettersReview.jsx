@@ -42,25 +42,11 @@ import { formatDateTime, formatDate } from "@/lib/utils/format.js";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils/cn.js";
 
-export function StudentLettersReview({ role = "principal" }) {
+export function StudentLettersReview({ role = "correspondent" }) {
   const { user } = useAuth();
   const { policy } = usePolicy();
 
   // Feature Flag Guard: If disabled, return clean not-found state
-  if (!policy?.studentLetters?.enabled) {
-    return (
-      <div className="p-12 text-center space-y-3">
-        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
-        <h2 className="text-lg font-bold text-text-dark dark:text-white">Student Letters Module Disabled</h2>
-        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
-          The institutional student letters approval feature is currently deactivated in hostel settings.
-        </p>
-      </div>
-    );
-  }
-
-  const approverMode = policy.studentLetters.approverMode || "either";
-
   const [activeTab, setActiveTab] = useState("awaiting"); // 'awaiting' | 'decided_by_me' | 'all'
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -87,6 +73,20 @@ export function StudentLettersReview({ role = "principal" }) {
   const meta = lettersRes?.meta || {};
 
   const decisionMutation = useLetterDecision();
+
+  if (!policy?.studentLetters?.enabled) {
+    return (
+      <div className="p-12 text-center space-y-3">
+        <FileText className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto" />
+        <h2 className="text-lg font-bold text-text-dark dark:text-white">Student Letters Module Disabled</h2>
+        <p className="text-xs text-text-muted dark:text-slate-400 max-w-md mx-auto">
+          The institutional student letters approval feature is currently deactivated in hostel settings.
+        </p>
+      </div>
+    );
+  }
+
+  const approverMode = policy.studentLetters.approverMode || "either";
 
   const handleSelectLetter = (l) => {
     setSelectedLetter(l);
@@ -124,7 +124,7 @@ export function StudentLettersReview({ role = "principal" }) {
     "Document unclear / illegible copy",
     "Exceeds permissible institutional leave policy",
     "Critical laboratory / internal exam scheduled",
-    "Please meet the Principal in person",
+    "Please meet the Correspondent in person",
   ];
 
   const tabs = [
@@ -153,15 +153,12 @@ export function StudentLettersReview({ role = "principal" }) {
               Institutional Letter Queue
             </span>
             <span className="px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-              Policy: {approverMode === "either" ? "Either Principal OR Correspondent" : approverMode === "both" ? "Dual Signoff (Both Required)" : approverMode === "principal_only" ? "Principal Only" : "Correspondent Only"}
+              Policy: Correspondent Approval
             </span>
           </div>
           <h1 className="text-xl font-bold text-text-dark dark:text-white tracking-tight">
             Special Student Permission Letters
           </h1>
-          <p className="text-xs text-text-muted dark:text-slate-400">
-            Formal leave endorsements for extended absence &gt; 7 days, surgeries, and competitive duties
-          </p>
         </div>
       </div>
 
@@ -259,9 +256,6 @@ export function StudentLettersReview({ role = "principal" }) {
             <Card className="p-12 text-center space-y-2 text-text-muted dark:text-slate-400">
               <FileCheck className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
               <h3 className="font-semibold text-sm text-text-dark dark:text-white">Select a letter to review</h3>
-              <p className="text-xs">
-                Inspect attached documents, evaluate student risk context, and record your institutional endorsement.
-              </p>
             </Card>
           ) : (
             <Card className="p-6 space-y-5">
@@ -357,6 +351,7 @@ export function StudentLettersReview({ role = "principal" }) {
                 {/* Inline Image or PDF representation */}
                 {selectedLetter.fileType?.includes("image") ? (
                   <div className="max-h-48 overflow-hidden rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-100 flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={selectedLetter.fileDataUrl}
                       alt={selectedLetter.fileName}

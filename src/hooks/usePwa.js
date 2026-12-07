@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 
 const PWA_DISMISSED_KEY = "dmi_pwa_prompt_dismissed_until";
+const PWA_SESSION_DISMISSED_KEY = "dmi_pwa_popup_dismissed_session";
 const DISMISS_DURATION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 
 export function usePwa() {
@@ -11,6 +12,7 @@ export function usePwa() {
   const [isInstallable, setIsInstallable] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isDismissed, setIsDismissed] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [isWaitingUpdate, setIsWaitingUpdate] = useState(false);
   const [waitingWorker, setWaitingWorker] = useState(null);
@@ -18,38 +20,47 @@ export function usePwa() {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // 1. Connection status
-    setIsOnline(navigator.onLine);
+    // 1. Connection status & initial browser checks (deferred to avoid synchronous setState in effect)
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
-    // 2. Check if already installed
     const isStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||
       window.navigator.standalone === true;
-    setIsInstalled(isStandalone);
 
-    // 3. Detect iOS Safari
+    const sessionDismissed = sessionStorage.getItem(PWA_SESSION_DISMISSED_KEY) === "true";
+    const dismissedUntil = localStorage.getItem(PWA_DISMISSED_KEY);
+    const windowDismissed = Boolean(dismissedUntil && Date.now() < parseInt(dismissedUntil, 10));
+    const dismissed = sessionDismissed || windowDismissed;
+
     const userAgent = window.navigator.userAgent.toLowerCase();
     const isAppleDevice = /iphone|ipad|ipod/.test(userAgent);
     const isSafari = /safari/.test(userAgent) && !/chrome|crios|fxios/.test(userAgent);
-    setIsIOS(isAppleDevice && isSafari && !isStandalone);
 
-    // 4. Check dismissal window
-    const dismissedUntil = localStorage.getItem(PWA_DISMISSED_KEY);
-    const isDismissed = dismissedUntil && Date.now() < parseInt(dismissedUntil, 10);
+    const initTimer = setTimeout(() => {
+      setIsOnline(navigator.onLine);
+      setIsInstalled(isStandalone);
+      setIsDismissed(dismissed);
+      setIsIOS(isAppleDevice && isSafari && !isStandalone);
+    }, 0);
 
-    // 5. Intercept beforeinstallprompt
+    // 5. Intercept beforeinstallprompt & appinstalled
     const handleBeforeInstall = (e) => {
       e.preventDefault();
       setDeferredPrompt(e);
-      if (!isDismissed && !isStandalone) {
+      if (!dismissed && !isStandalone) {
         setIsInstallable(true);
       }
     };
+    const handleAppInstalled = () => {
+      setIsInstalled(true);
+      setIsInstallable(false);
+      setDeferredPrompt(null);
+    };
     window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", handleAppInstalled);
 
     // 6. Register Service Worker and listen for updates (production only)
     if ("serviceWorker" in navigator) {
@@ -113,9 +124,11 @@ export function usePwa() {
     }
 
     return () => {
+      clearTimeout(initTimer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
 
@@ -125,12 +138,17 @@ export function usePwa() {
     const { outcome } = await deferredPrompt.userChoice;
     setDeferredPrompt(null);
     setIsInstallable(false);
+    if (outcome === "accepted") {
+      setIsInstalled(true);
+    }
     return outcome === "accepted";
   }, [deferredPrompt]);
 
   const dismissInstall = useCallback(() => {
+    sessionStorage.setItem(PWA_SESSION_DISMISSED_KEY, "true");
     const expiry = Date.now() + DISMISS_DURATION_MS;
     localStorage.setItem(PWA_DISMISSED_KEY, expiry.toString());
+    setIsDismissed(true);
     setIsInstallable(false);
   }, []);
 
@@ -145,6 +163,7 @@ export function usePwa() {
     isInstallable,
     isInstalled,
     isIOS,
+    isDismissed,
     isOnline,
     isWaitingUpdate,
     promptInstall,

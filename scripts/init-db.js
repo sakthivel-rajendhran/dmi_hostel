@@ -3,8 +3,6 @@ import fs from "fs";
 import path from "path";
 import { MOCK_USERS } from "../src/lib/mock/users.js";
 import { MOCK_STUDENTS } from "../src/lib/mock/students.js";
-import { MOCK_ROOMS } from "../src/lib/mock/rooms.js";
-import { MOCK_PASSES } from "../src/lib/mock/passes.js";
 
 const config = {
   host: process.env.DB_HOST || "127.0.0.1",
@@ -67,7 +65,7 @@ async function main() {
         );
 
         // Staff profile if applicable
-        if (["staff", "hod", "warden", "principal", "correspondent"].includes(u.role)) {
+        if (["staff", "hod", "warden", "correspondent"].includes(u.role)) {
           await connection.query(
             `INSERT INTO staff_profiles (user_id, department, designation, assigned_years)
              VALUES (?, ?, ?, ?)

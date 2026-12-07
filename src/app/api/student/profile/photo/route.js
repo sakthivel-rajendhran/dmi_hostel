@@ -64,7 +64,7 @@ async function authenticateRequest(request, requestedStudentId = null) {
 
     if ((!userRows || userRows.length === 0) && (!studentRows || studentRows.length === 0)) {
       // Allow valid formatted student ID during registration IF requested matches candidate
-      const isRegistrationId = /^[A-Z]{2,5}-[1-4]-\d{3}$/i.test(cleanId);
+      const isRegistrationId = /^[A-Z&]{2,6}-[1-4]-\d{3}$/i.test(cleanId);
       if (isRegistrationId && (!requestedStudentId || requestedStudentId === cleanId)) {
         return { authenticated: true, studentId: cleanId, isNew: true };
       }
@@ -137,7 +137,7 @@ export async function GET(request) {
       headers: {
         "Content-Type": mimeType,
         "Content-Length": String(buffer.length),
-        "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        "Cache-Control": "private, no-cache, must-revalidate",
         "ETag": `"${cleanId}-${new Date(photo.updated_at).getTime()}"`,
       },
     });

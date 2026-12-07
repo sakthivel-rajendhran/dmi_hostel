@@ -30,7 +30,9 @@ export function getInitials(name) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export default {
+const stringUtils = {
   toTitleCase,
   getInitials,
 };
+
+export default stringUtils;

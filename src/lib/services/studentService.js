@@ -13,6 +13,7 @@ import { getCurrentSession } from "./authService.js";
 import { getPolicy } from "@/lib/services/settingsService.js";
 import { computeBatch, validateRoomMatchesFloor, getRegisterSchema, getFloorForRoom } from "@/lib/validators.js";
 import { notificationService } from "./notificationService.js";
+import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 
 /**
  * List students with search, filters and pagination
@@ -42,47 +43,25 @@ export async function listStudents({ page = 1, pageSize = 10, search = "", depar
         }
       }
     } catch (e) {
-      console.warn("Could not fetch students from MySQL /api/students, falling back:", e);
+      console.warn("Could not fetch students from MySQL /api/students:", e);
     }
+
+    // Return empty list if no records or error in MySQL - do not use mock students
+    const paginationMeta = paginate([], page, pageSize);
+    return successResponse(paginationMeta.items, {
+      total: 0,
+      page,
+      pageSize,
+      totalPages: 0,
+    });
   }
 
-  await simulateLatency(150, 300);
-  const students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
-
-  let filtered = [...students];
-
-  if (search) {
-    const q = search.toLowerCase().trim();
-    filtered = filtered.filter(
-      (s) =>
-        (s.name && s.name.toLowerCase().includes(q)) ||
-        (s.studentId && s.studentId.toLowerCase().includes(q)) ||
-        (s.email && s.email.toLowerCase().includes(q)) ||
-        (s.regNo && s.regNo.toLowerCase().includes(q)) ||
-        (s.regNumber && s.regNumber.toLowerCase().includes(q)) ||
-        (s.room && s.room.toLowerCase().includes(q)) ||
-        (s.roomNo && s.roomNo.toLowerCase().includes(q))
-    );
-  }
-
-  if (department) {
-    filtered = filtered.filter((s) => s.department === department || s.dept === department);
-  }
-
-  if (year) {
-    filtered = filtered.filter((s) => String(s.year) === String(year));
-  }
-
-  if (floor) {
-    filtered = filtered.filter((s) => s.floor === floor);
-  }
-
-  const paginationMeta = paginate(filtered, page, pageSize);
+  const paginationMeta = paginate([], page, pageSize);
   return successResponse(paginationMeta.items, {
-    total: paginationMeta.total,
-    page: paginationMeta.page,
-    pageSize: paginationMeta.pageSize,
-    totalPages: paginationMeta.totalPages,
+    total: 0,
+    page,
+    pageSize,
+    totalPages: 0,
   });
 }
 
@@ -91,8 +70,6 @@ export async function listStudents({ page = 1, pageSize = 10, search = "", depar
  * @param {string} studentId
  */
 export async function getStudentById(studentId) {
-  await simulateLatency(100, 200);
-
   // 1. Query MySQL profile API
   if (typeof window !== "undefined" && studentId) {
     try {
@@ -104,55 +81,11 @@ export async function getStudentById(studentId) {
         }
       }
     } catch (e) {
-      console.warn("Could not fetch student from MySQL API, trying fallback:", e);
+      console.warn("Could not fetch student from MySQL API:", e);
     }
   }
 
-  const users = getPersistentMock(STORAGE_KEYS.USERS, MOCK_USERS);
-  const userMatch = users.find((u) => u.id === studentId || u.studentId === studentId);
-
-  const students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
-  const studentMatch = students.find((s) => s.id === studentId || s.studentId === studentId);
-
-  if (!userMatch && !studentMatch) {
-    return errorResponse("NOT_FOUND", "Student record not found.");
-  }
-
-  const base = studentMatch || {};
-  const userObj = userMatch || {};
-
-  const floor = userObj.floor !== undefined ? userObj.floor : (base.floor !== undefined ? base.floor : null);
-  const floorConfig = WORKFLOW_CONFIG.floors.find((f) => f.id === floor);
-  const floorLabel = floorConfig ? floorConfig.label : (userObj.floorLabel || base.floorLabel || null);
-
-  const room = userObj.room !== undefined ? userObj.room : (userObj.roomNo !== undefined ? userObj.roomNo : (base.room !== undefined ? base.room : (base.roomNo !== undefined ? base.roomNo : null)));
-
-  const merged = {
-    ...base,
-    ...userObj,
-    floor,
-    floorLabel,
-    room,
-    roomNo: room,
-    roomNumber: room,
-    regNo: userObj.regNo || base.regNo || userObj.regNumber || base.regNumber || "",
-    regNumber: userObj.regNumber || base.regNumber || userObj.regNo || base.regNo || "",
-    programme: userObj.programme || base.programme || "B.E.",
-    section: userObj.section || base.section || "A",
-    batch: userObj.batch || base.batch || computeBatch(userObj.year || base.year || 1),
-    hostelVerification: userObj.hostelVerification || base.hostelVerification || (floor ? "verified" : "unallocated"),
-    guardianName: userObj.guardianName !== undefined ? userObj.guardianName : base.guardianName || "",
-    guardianPhone: userObj.guardianPhone !== undefined ? userObj.guardianPhone : base.guardianPhone || "",
-    phone: userObj.phone !== undefined ? userObj.phone : base.phone || "",
-    photo: userObj.photo || base.photo || userObj.photoDataUrl || base.photoDataUrl || null,
-    photoDataUrl: userObj.photoDataUrl || base.photoDataUrl || userObj.photo || base.photo || null,
-    bloodGroup: userObj.bloodGroup || base.bloodGroup || "O+ve",
-    address: userObj.address !== undefined ? userObj.address : base.address || "",
-    dob: userObj.dob || base.dob || "",
-    avatar: userObj.avatar || base.avatar || "ST",
-  };
-
-  return successResponse(merged);
+  return errorResponse("NOT_FOUND", "Student record not found in system.");
 }
 
 /**
@@ -252,63 +185,31 @@ export async function getProfileCompleteness(studentId) {
   if (!res.ok) {
     return successResponse({
       complete: false,
+      meets80Threshold: false,
+      is100Percent: false,
+      threshold: 80,
       percentage: 0,
+      filledCount: 0,
+      totalRequired: 12,
       missingFields: ["Profile Record"],
       missingFieldKeys: ["all"],
     });
   }
 
   const s = res.data;
-  const missing = [];
-  const missingKeys = [];
-
-  // 1. Photo is required
-  if (!s.photo && !s.photoDataUrl) {
-    missing.push("Profile Photo");
-    missingKeys.push("photo");
-  }
-
-  // 2. Phone
-  if (!s.phone || String(s.phone).trim() === "") {
-    missing.push("Phone Number");
-    missingKeys.push("phone");
-  }
-
-  // 3. Guardian Name
-  if (!s.guardianName || String(s.guardianName).trim() === "") {
-    missing.push("Guardian Name");
-    missingKeys.push("guardianName");
-  }
-
-  // 4. Guardian Phone
-  if (!s.guardianPhone || String(s.guardianPhone).trim() === "") {
-    missing.push("Guardian Phone");
-    missingKeys.push("guardianPhone");
-  }
-
-  // 5. Home Address
-  if (!s.address || String(s.address).trim() === "") {
-    missing.push("Home Address");
-    missingKeys.push("address");
-  }
-
-  // 6. Blood Group
-  if (!s.bloodGroup || String(s.bloodGroup).trim() === "") {
-    missing.push("Blood Group");
-    missingKeys.push("bloodGroup");
-  }
-
-  const isUnallocated = s.hostelVerification === "unallocated";
-  const totalRequired = 6;
-  const filledCount = totalRequired - missing.length;
-  const percentage = Math.max(0, Math.min(100, Math.round((filledCount / totalRequired) * 100)));
+  const stats = s.completion || calculateProfileCompletion(s);
 
   return successResponse({
-    complete: missing.length === 0,
-    percentage,
-    missingFields: missing,
-    missingFieldKeys: missingKeys,
-    isUnallocated,
+    complete: stats.meets80Threshold ?? stats.percentage >= 80,
+    meets80Threshold: stats.meets80Threshold ?? stats.percentage >= 80,
+    is100Percent: Boolean(stats.is100Percent),
+    threshold: stats.threshold || 80,
+    percentage: stats.percentage,
+    filledCount: stats.filledCount,
+    totalRequired: stats.totalRequired,
+    missingFields: stats.missingFields,
+    missingFieldKeys: stats.missingFieldKeys,
+    isUnallocated: s.hostelVerification === "unallocated",
   });
 }
 
@@ -387,6 +288,7 @@ export async function registerStudent(payload) {
         body: JSON.stringify({
           name: data.name,
           email: cleanEmail,
+          gender: data.gender,
           dept: data.dept,
           year: data.year,
           phone: data.phone || "",
@@ -486,8 +388,11 @@ export async function allocateRoom({ studentId, floor, roomNo, actor = "Chief Wa
 
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
-  if (callerRole === ROLES.PRINCIPAL || callerRole === ROLES.CORRESPONDENT) {
-    return errorResponse("NOT_ALLOWED", "Principal and Correspondent have read-only oversight access.");
+  if (callerRole === ROLES.CORRESPONDENT) {
+    return errorResponse("NOT_ALLOWED", "Correspondent has read-only oversight access.");
+  }
+  if (callerRole === ROLES.WARDEN) {
+    return errorResponse("NOT_ALLOWED", "Wardens have read-only access to resident profiles.");
   }
 
   // Check room capacity
@@ -541,8 +446,11 @@ export async function setHostelVerification({ studentId, status, note } = {}) {
 
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
-  if (callerRole === ROLES.PRINCIPAL || callerRole === ROLES.CORRESPONDENT) {
-    return errorResponse("NOT_ALLOWED", "Principal and Correspondent have read-only oversight access.");
+  if (callerRole === ROLES.CORRESPONDENT) {
+    return errorResponse("NOT_ALLOWED", "Correspondent has read-only oversight access.");
+  }
+  if (callerRole === ROLES.WARDEN) {
+    return errorResponse("NOT_ALLOWED", "Wardens have read-only access to resident profiles.");
   }
 
   const patch = { hostelVerification: status };
@@ -555,8 +463,11 @@ export async function setHostelVerification({ studentId, status, note } = {}) {
 export async function createStudent(studentData) {
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
-  if (callerRole === ROLES.PRINCIPAL || callerRole === ROLES.CORRESPONDENT) {
-    return errorResponse("NOT_ALLOWED", "Principal and Correspondent have read-only oversight access.");
+  if (callerRole === ROLES.CORRESPONDENT) {
+    return errorResponse("NOT_ALLOWED", "Correspondent has read-only oversight access.");
+  }
+  if (callerRole === ROLES.WARDEN) {
+    return errorResponse("NOT_ALLOWED", "Wardens have read-only access to resident profiles.");
   }
 
   return registerStudent(studentData);
@@ -569,114 +480,66 @@ export async function createStudent(studentData) {
  * @param {object} patch
  */
 export async function updateStudent(studentId, patch) {
-  await simulateLatency(200, 400);
+  await simulateLatency(150, 300);
 
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
-  if (callerRole === ROLES.PRINCIPAL || callerRole === ROLES.CORRESPONDENT) {
-    return errorResponse("NOT_ALLOWED", "Principal and Correspondent have read-only oversight access.");
+  if (callerRole === ROLES.CORRESPONDENT) {
+    return errorResponse("NOT_ALLOWED", "Correspondent has read-only oversight access.");
+  }
+  if (callerRole === ROLES.WARDEN) {
+    return errorResponse("NOT_ALLOWED", "Wardens have read-only access to resident profiles.");
   }
 
-  // Handle permanent photo upload to MySQL backend
-  if (patch.photo || patch.photoDataUrl) {
-    const rawPhoto = patch.photo || patch.photoDataUrl;
-    if (typeof window !== "undefined" && rawPhoto && String(rawPhoto).startsWith("data:")) {
-      try {
-        const photoRes = await fetch("/api/student/profile/photo", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-student-id": studentId,
-          },
-          body: JSON.stringify({
-            studentId,
-            photoDataUrl: rawPhoto,
-            fileName: "resident-photo.jpg",
-          }),
-        });
-        const photoJson = await photoRes.json();
-        if (photoJson.ok && photoJson.photoUrl) {
-          patch.photo = photoJson.photoUrl;
-          patch.photoUrl = photoJson.photoUrl;
-          patch.photoDataUrl = photoJson.photoUrl;
-        }
-      } catch (err) {
-        console.warn("Could not save photo to MySQL backend:", err);
-      }
-    }
-  }
-
-  // 1. Update in USERS
-  const users = getPersistentMock(STORAGE_KEYS.USERS, MOCK_USERS);
-  const userIdx = users.findIndex((u) => u.id === studentId || u.studentId === studentId);
-  let updatedUser = null;
-
-  if (userIdx !== -1) {
-    const cur = users[userIdx];
-    const floor = patch.floor !== undefined ? patch.floor : cur.floor;
-    const flConfig = WORKFLOW_CONFIG.floors.find((f) => f.id === floor);
-    const floorLabel = flConfig ? flConfig.label : (patch.floorLabel || cur.floorLabel || null);
-    const room = patch.roomNo !== undefined ? patch.roomNo : (patch.room !== undefined ? patch.room : cur.room);
-
-    updatedUser = {
-      ...cur,
-      ...patch,
-      floor,
-      floorLabel,
-      room,
-      roomNo: room,
-      roomNumber: room,
-      updatedAt: new Date().toISOString(),
-    };
-    users[userIdx] = updatedUser;
-    setPersistentMock(STORAGE_KEYS.USERS, users);
-  }
-
-  // 2. Update in STUDENTS
-  const students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
-  const studentIdx = students.findIndex((s) => s.id === studentId || s.studentId === studentId);
-  let updatedStudent = null;
-
-  if (studentIdx !== -1) {
-    const cur = students[studentIdx];
-    const floor = patch.floor !== undefined ? patch.floor : cur.floor;
-    const flConfig = WORKFLOW_CONFIG.floors.find((f) => f.id === floor);
-    const floorLabel = flConfig ? flConfig.label : (patch.floorLabel || cur.floorLabel || null);
-    const room = patch.roomNo !== undefined ? patch.roomNo : (patch.room !== undefined ? patch.room : cur.room);
-
-    updatedStudent = {
-      ...cur,
-      ...patch,
-      floor,
-      floorLabel,
-      room,
-      roomNo: room,
-      roomNumber: room,
-      updatedAt: new Date().toISOString(),
-    };
-    students[studentIdx] = updatedStudent;
-    setPersistentMock(STORAGE_KEYS.STUDENTS, students);
-  }
-
-  const finalRecord = updatedUser || updatedStudent || { studentId, ...patch };
-
-  // 3. Update localStorage session if current user matches
-  if (typeof window !== "undefined") {
+  // 1. Direct MySQL Database Update when running in browser
+  if (typeof window !== "undefined" && studentId) {
     try {
-      const sessionRaw = localStorage.getItem("dmi_auth_session_v2");
-      if (sessionRaw) {
-        const session = JSON.parse(sessionRaw);
-        if (session.user && (session.user.studentId === studentId || session.user.id === studentId)) {
-          session.user = { ...session.user, ...finalRecord };
-          localStorage.setItem("dmi_auth_session_v2", JSON.stringify(session));
-        }
+      const res = await fetch("/api/student/profile", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "x-student-id": studentId,
+        },
+        body: JSON.stringify({
+          studentId,
+          ...patch,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        return errorResponse("UPDATE_FAILED", json.message || "Failed to update profile in database.");
       }
-    } catch (e) {
-      console.warn("Could not sync local session user:", e);
+
+      const updatedRecord = json.data;
+
+      // Synchronize active session in localStorage so that header, profile cards, and forms update instantly
+      try {
+        const sessionRaw = localStorage.getItem("dmi_auth_session_v2");
+        if (sessionRaw) {
+          const activeSession = JSON.parse(sessionRaw);
+          if (
+            activeSession.user &&
+            (activeSession.user.studentId === studentId || activeSession.user.id === studentId)
+          ) {
+            activeSession.user = { ...activeSession.user, ...updatedRecord };
+            localStorage.setItem("dmi_auth_session_v2", JSON.stringify(activeSession));
+            window.dispatchEvent(new Event("storage"));
+          }
+        }
+      } catch (e) {
+        console.warn("Could not sync local session user:", e);
+      }
+
+      return successResponse(updatedRecord);
+    } catch (apiErr) {
+      console.error("PUT /api/student/profile failed:", apiErr);
+      return errorResponse("NETWORK_ERROR", "Could not connect to student profile service.");
     }
   }
 
-  return successResponse(finalRecord);
+  // Fallback for non-browser environment
+  return successResponse({ studentId, ...patch });
 }
 
 export const updateStudentProfile = updateStudent;
@@ -685,14 +548,34 @@ export const updateStudentProfile = updateStudent;
  * Get aggregate statistics for students
  */
 export async function getStudentStats() {
-  await simulateLatency(150, 300);
-  const students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch("/api/warden/stats");
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok && json.data) {
+          const d = json.data;
+          return successResponse({
+            totalResidents: d.totalRegistered || 0,
+            activeInside: Math.max(0, (d.totalRegistered || 0) - (d.studentsOutside || 0)),
+            currentlyOutside: d.studentsOutside || 0,
+            totalRooms: 120,
+            occupancyRate: d.totalRegistered > 0 ? `${Math.round((d.allocatedStudents / Math.max(1, d.totalRegistered)) * 100)}%` : "0%",
+          });
+        }
+      }
+    } catch (e) {
+      console.warn("Could not fetch student stats from MySQL API:", e);
+    }
+  }
+
+  const students = getPersistentMock(STORAGE_KEYS.STUDENTS, []);
   return successResponse({
     totalResidents: students.length,
-    activeInside: Math.round(students.length * 0.82),
-    currentlyOutside: Math.round(students.length * 0.18),
+    activeInside: students.length,
+    currentlyOutside: 0,
     totalRooms: 120,
-    occupancyRate: "92%",
+    occupancyRate: "0%",
   });
 }
 
@@ -707,6 +590,17 @@ function getActiveStaffOrHod() {
   return MOCK_USERS.find((u) => u.role === ROLES.STAFF) || MOCK_USERS[3];
 }
 
+function matchesFloorFilter(rawFloor, filterFloor) {
+  if (!filterFloor || filterFloor === "all") return true;
+  const f = String(rawFloor || "").trim().toUpperCase();
+  const target = String(filterFloor).trim().toUpperCase();
+  if (target === "GF" || target.includes("GROUND")) return f === "GF" || f.includes("GROUND");
+  if (target === "F2" || target.includes("2")) return f === "F2" || f.includes("2");
+  if (target === "F3" || target.includes("3")) return f === "F3" || f.includes("3");
+  if (target === "F4" || target.includes("4")) return f === "F4" || f.includes("4");
+  return f === target;
+}
+
 /**
  * List students scoped to active staff/hod department and assigned years
  */
@@ -714,48 +608,70 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
   await simulateLatency(150, 300);
   const user = getActiveStaffOrHod();
   const dept = user.dept || user.department || "CSE";
-  const isStaff = user.role === ROLES.STAFF;
+  const deptQuery = dept === "ALL" ? "all" : dept;
+  const isStaff = user.role === ROLES.STAFF || user.role === "staff";
+  const isHod = user.role === ROLES.HOD || user.role === "hod";
   const assignedYears = Array.isArray(user.assignedYears) ? user.assignedYears : [];
 
-  let students = getPersistentMock(STORAGE_KEYS.STUDENTS, MOCK_STUDENTS);
+  let students = [];
+  let passes = [];
+
   if (typeof window !== "undefined") {
     try {
-      const res = await fetch(`/api/students?department=${encodeURIComponent(dept)}&status=accepted`);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.ok && Array.isArray(json.data) && json.data.length > 0) {
+      const [stuRes, passRes] = await Promise.all([
+        fetch(`/api/students?department=${encodeURIComponent(deptQuery)}&status=accepted`),
+        fetch(
+          `/api/outpass/list?role=${isHod ? "hod" : "staff"}&department=${encodeURIComponent(deptQuery)}&includeAllTypes=1`
+        ),
+      ]);
+
+      if (stuRes.ok) {
+        const json = await stuRes.json();
+        if (json.ok && Array.isArray(json.data)) {
           students = json.data;
         }
       }
+
+      if (passRes.ok) {
+        const json = await passRes.json();
+        if (json.ok && Array.isArray(json.data)) {
+          passes = json.data;
+        }
+      }
     } catch (e) {
-      console.warn("Could not fetch department students from MySQL:", e);
+      console.warn("Could not fetch department students/passes from MySQL:", e);
     }
   }
-  const passes = getPersistentMock(STORAGE_KEYS.PASSES, MOCK_PASSES);
 
   // Department & Year scope
-  let deptStudents = students.filter((s) => {
+  const deptStudents = students.filter((s) => {
     const sDept = s.department || s.dept || "";
-    if (sDept !== dept) return false;
+    if (dept !== "ALL" && sDept.toUpperCase() !== dept.toUpperCase()) return false;
     if (isStaff && assignedYears.length > 0) {
       return assignedYears.includes(Number(s.year));
     }
     return true;
   });
 
-  // Calculate current month date bounds for home pass counts
+  // Current month bounds for monthly Home Pass applications count
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth();
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000);
 
-  // Enrich each student with campusStatus, homePassesUsed, lateReturnsCount
+  // Enrich each student from real MySQL outpass records
   const enriched = deptStudents.map((s) => {
-    const studentPasses = passes.filter((p) => p.studentId === s.id || p.studentId === s.studentId);
-    
-    // Check active status
-    const overduePass = studentPasses.find((p) => p.status === PASS_STATUSES.OVERDUE);
-    const outPass = studentPasses.find((p) => p.status === PASS_STATUSES.OUT);
+    const studentPasses = passes.filter(
+      (p) =>
+        p.studentId === s.id ||
+        p.studentId === s.studentId ||
+        p.student_id === s.id ||
+        p.student_id === s.studentId
+    );
+
+    // Current Campus Presence (across both Local Pass and Home Pass)
+    const overduePass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
+    const outPass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OUT);
 
     let campusStatus = "in_campus";
     let activePass = null;
@@ -767,34 +683,51 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
       activePass = outPass;
     }
 
-    // Home passes used this month
-    const homePassesThisMonth = studentPasses.filter((p) => {
-      if ((p.type || "").toLowerCase() !== "home pass") return false;
-      const passDate = new Date(p.appliedAt || p.departureTime || p.fromTime || 0);
-      return (
-        passDate.getFullYear() === currentYear &&
-        passDate.getMonth() === currentMonth &&
-        ["approved", "gate_pass_issued", "out", "returned", "overdue"].includes(p.status)
-      );
-    }).length;
+    // Home Pass records (unlimited policy — no quota)
+    const homePasses = studentPasses.filter((p) => (p.type || "").toLowerCase().includes("home"));
+
+    const homePassesThisMonth = homePasses.filter((p) => {
+      const st = (p.status || "").toLowerCase();
+      if (st === "cancelled") return false;
+      const passDate = new Date(p.appliedAt || p.createdAt || p.departureTime || p.fromTime || 0);
+      return passDate.getFullYear() === currentYear && passDate.getMonth() === currentMonth;
+    });
+
+    const homePassPendingCount = homePasses.filter((p) =>
+      ["pending", "recommended"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const homePassApprovedCount = homePasses.filter((p) =>
+      ["approved", "gate_pass_issued"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const currentlyOutsideHomePass = homePasses.filter((p) =>
+      ["out", "overdue"].includes((p.status || "").toLowerCase())
+    ).length;
+
+    const homePassReturnedCount = homePasses.filter(
+      (p) => (p.status || "").toLowerCase() === "returned"
+    ).length;
 
     // Late returns in last 90 days
     const lateReturnsCount = studentPasses.filter((p) => {
-      const passDate = new Date(p.actualReturnTime || p.appliedAt || 0);
+      const passDate = new Date(p.actualReturnTime || p.appliedAt || p.createdAt || 0);
       if (passDate < ninetyDaysAgo) return false;
-      if (p.isLate || p.status === PASS_STATUSES.OVERDUE) return true;
-      if (p.timeline && p.timeline.some((t) => t.status === "overdue" || (t.note && t.note.toLowerCase().includes("late")))) {
-        return true;
-      }
-      return false;
+      return Boolean(p.isLate) || (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE;
     }).length;
 
     return {
       ...s,
       campusStatus,
       activePass,
-      homePassesUsedThisMonth: homePassesThisMonth,
-      lateReturnsCount: lateReturnsCount,
+      homePassApplicationsThisMonth: homePassesThisMonth.length,
+      homePassesUsedThisMonth: homePassesThisMonth.length,
+      homePassPendingCount,
+      homePassApprovedCount,
+      currentlyOutsideHomePass,
+      homePassReturnedCount,
+      homePassTotalApplications: homePasses.filter((p) => (p.status || "").toLowerCase() !== "cancelled").length,
+      lateReturnsCount,
     };
   });
 
@@ -819,21 +752,23 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
   }
 
   if (filters.floor && filters.floor !== "all") {
-    filtered = filtered.filter((s) => s.floor === filters.floor);
+    filtered = filtered.filter((s) => matchesFloorFilter(s.floor, filters.floor));
   }
 
   if (filters.campusStatus && filters.campusStatus !== "all") {
     filtered = filtered.filter((s) => s.campusStatus === filters.campusStatus);
   }
 
-  if (filters.homePassesUsed && filters.homePassesUsed !== "all") {
-    filtered = filtered.filter((s) => String(s.homePassesUsedThisMonth) === String(filters.homePassesUsed));
-  }
-
-  if (filters.lateReturns === "has_late") {
-    filtered = filtered.filter((s) => s.lateReturnsCount > 0);
-  } else if (filters.lateReturns === "repeat_late") {
-    filtered = filtered.filter((s) => s.lateReturnsCount >= 2);
+  if (filters.homePass && filters.homePass !== "all") {
+    if (filters.homePass === "has_applications") {
+      filtered = filtered.filter((s) => s.homePassApplicationsThisMonth > 0);
+    } else if (filters.homePass === "currently_outside") {
+      filtered = filtered.filter((s) => s.currentlyOutsideHomePass > 0);
+    } else if (filters.homePass === "pending") {
+      filtered = filtered.filter((s) => s.homePassPendingCount > 0);
+    } else if (filters.homePass === "approved") {
+      filtered = filtered.filter((s) => s.homePassApprovedCount > 0);
+    }
   }
 
   const paginationMeta = paginate(filtered, page, pageSize);
@@ -854,7 +789,6 @@ export async function getByIdScoped(studentId) {
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
   const isCampusWide =
-    callerRole === ROLES.PRINCIPAL ||
     callerRole === ROLES.CORRESPONDENT ||
     callerRole === ROLES.WARDEN;
 
@@ -866,11 +800,11 @@ export async function getByIdScoped(studentId) {
   if (!isCampusWide) {
     const user = getActiveStaffOrHod();
     const dept = user.dept || user.department || "CSE";
-    const isStaff = user.role === ROLES.STAFF;
+    const isStaff = user.role === ROLES.STAFF || user.role === "staff";
     const assignedYears = Array.isArray(user.assignedYears) ? user.assignedYears : [];
 
     const sDept = student.department || student.dept || "";
-    if (sDept !== dept) {
+    if (dept !== "ALL" && sDept.toUpperCase() !== dept.toUpperCase()) {
       return errorResponse("NOT_ALLOWED", "Student record is out of your department scope.");
     }
 
@@ -879,23 +813,49 @@ export async function getByIdScoped(studentId) {
     }
   }
 
-  // Enrich with pass history
-  const passes = getPersistentMock(STORAGE_KEYS.PASSES, MOCK_PASSES);
-  const studentPasses = passes
-    .filter((p) => p.studentId === student.id || p.studentId === student.studentId)
-    .sort((a, b) => new Date(b.appliedAt || 0) - new Date(a.appliedAt || 0));
+  // Enrich with real pass history from MySQL
+  let studentPasses = [];
+  if (typeof window !== "undefined") {
+    try {
+      const targetKey = student.studentId || student.id;
+      const res = await fetch(`/api/outpass/list?studentId=${encodeURIComponent(targetKey)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok && Array.isArray(json.data)) {
+          studentPasses = json.data.sort(
+            (a, b) => new Date(b.appliedAt || b.createdAt || 0) - new Date(a.appliedAt || a.createdAt || 0)
+          );
+        }
+      }
+    } catch (e) {
+      console.warn("Could not fetch student pass history from MySQL:", e);
+    }
+  }
 
-  const overduePass = studentPasses.find((p) => p.status === PASS_STATUSES.OVERDUE);
-  const outPass = studentPasses.find((p) => p.status === PASS_STATUSES.OUT);
+  const overduePass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
+  const outPass = studentPasses.find((p) => (p.status || "").toLowerCase() === PASS_STATUSES.OUT);
   let campusStatus = "in_campus";
   if (overduePass) campusStatus = "overdue";
   else if (outPass) campusStatus = "out";
 
   const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000);
+
+  const homePasses = studentPasses.filter((p) => (p.type || "").toLowerCase().includes("home"));
+  const homePassApplicationsThisMonth = homePasses.filter((p) => {
+    if ((p.status || "").toLowerCase() === "cancelled") return false;
+    const passDate = new Date(p.appliedAt || p.createdAt || p.departureTime || 0);
+    return passDate.getFullYear() === currentYear && passDate.getMonth() === currentMonth;
+  }).length;
+  const currentlyOutsideHomePass = homePasses.filter((p) =>
+    ["out", "overdue"].includes((p.status || "").toLowerCase())
+  ).length;
+
   const lateReturnsCount = studentPasses.filter((p) => {
-    const passDate = new Date(p.actualReturnTime || p.appliedAt || 0);
-    return passDate >= ninetyDaysAgo && (p.isLate || p.status === PASS_STATUSES.OVERDUE);
+    const passDate = new Date(p.actualReturnTime || p.appliedAt || p.createdAt || 0);
+    return passDate >= ninetyDaysAgo && (Boolean(p.isLate) || (p.status || "").toLowerCase() === PASS_STATUSES.OVERDUE);
   }).length;
 
   return successResponse({
@@ -903,6 +863,9 @@ export async function getByIdScoped(studentId) {
     campusStatus,
     activePass: overduePass || outPass || null,
     passes: studentPasses,
+    homePassApplicationsThisMonth,
+    homePassesUsedThisMonth: homePassApplicationsThisMonth,
+    currentlyOutsideHomePass,
     lateReturnsCount,
   });
 }
