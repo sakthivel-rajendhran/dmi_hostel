@@ -21,6 +21,8 @@ const PRECACHE_ASSETS = [
 const NEVER_CACHE_PATTERNS = [
   /\/api\//,
   /\/mock\//,
+  /\/_next\//,
+  /__nextjs/,
   /session/,
   /gateQr/,
   /auth/,
@@ -62,8 +64,12 @@ self.addEventListener("fetch", (event) => {
   // 1. Only handle GET requests
   if (request.method !== "GET") return;
 
-  // 2. Strictly bypass cache for non-GET or dynamic sensitive requests
-  if (NEVER_CACHE_PATTERNS.some((pattern) => pattern.test(url.pathname) || pattern.test(url.search))) {
+  // 2. Strictly bypass cache for Next.js internal bundles, APIs, and dynamic sensitive requests
+  if (
+    url.pathname.startsWith("/_next/") ||
+    url.pathname.includes("__nextjs") ||
+    NEVER_CACHE_PATTERNS.some((pattern) => pattern.test(url.pathname) || pattern.test(url.search))
+  ) {
     return;
   }
 

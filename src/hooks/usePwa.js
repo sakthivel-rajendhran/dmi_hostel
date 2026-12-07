@@ -51,51 +51,65 @@ export function usePwa() {
     };
     window.addEventListener("beforeinstallprompt", handleBeforeInstall);
 
-    // 6. Register Service Worker and listen for updates
-    if ("serviceWorker" in navigator && process.env.NODE_ENV !== "test") {
-      navigator.serviceWorker
-        .register("/sw.js")
-        .then((reg) => {
-          // Check if a worker is waiting
-          if (reg.waiting) {
-            setWaitingWorker(reg.waiting);
-            setIsWaitingUpdate(true);
-          }
+    // 6. Register Service Worker and listen for updates (production only)
+    if ("serviceWorker" in navigator) {
+      if (process.env.NODE_ENV === "production") {
+        navigator.serviceWorker
+          .register("/sw.js")
+          .then((reg) => {
+            // Check if a worker is waiting
+            if (reg.waiting) {
+              setWaitingWorker(reg.waiting);
+              setIsWaitingUpdate(true);
+            }
 
-          reg.addEventListener("updatefound", () => {
-            const newWorker = reg.installing;
-            if (!newWorker) return;
+            reg.addEventListener("updatefound", () => {
+              const newWorker = reg.installing;
+              if (!newWorker) return;
 
-            newWorker.addEventListener("statechange", () => {
-              if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-                setWaitingWorker(newWorker);
-                setIsWaitingUpdate(true);
-                toast.info("A new version of DMI Hostel is available!", {
-                  duration: 10000,
-                  action: {
-                    label: "Refresh Now",
-                    onClick: () => {
-                      newWorker.postMessage({ type: "SKIP_WAITING" });
-                      window.location.reload();
+              newWorker.addEventListener("statechange", () => {
+                if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+                  setWaitingWorker(newWorker);
+                  setIsWaitingUpdate(true);
+                  toast.info("A new version of DMI Hostel is available!", {
+                    duration: 10000,
+                    action: {
+                      label: "Refresh Now",
+                      onClick: () => {
+                        newWorker.postMessage({ type: "SKIP_WAITING" });
+                        window.location.reload();
+                      },
                     },
-                  },
-                });
-              }
+                  });
+                }
+              });
             });
+          })
+          .catch((err) => {
+            // SW registration failed (e.g. unsupported host)
           });
-        })
-        .catch((err) => {
-          // SW registration failed (e.g. unsupported host)
-        });
 
-      // Reload when new worker takes control
-      let refreshing = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!refreshing) {
-          refreshing = true;
-          window.location.reload();
+        // Reload when new worker takes control
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (!refreshing) {
+            refreshing = true;
+            window.location.reload();
+          }
+        });
+      } else {
+        // In development: unregister any stale service workers & clear caches to prevent chunk mismatch
+        navigator.serviceWorker.getRegistrations().then((registrations) => {
+          for (const registration of registrations) {
+            registration.unregister();
+          }
+        });
+        if (typeof caches !== "undefined") {
+          caches.keys().then((keys) => {
+            keys.forEach((key) => caches.delete(key));
+          });
         }
-      });
+      }
     }
 
     return () => {
