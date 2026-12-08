@@ -24,24 +24,42 @@ export async function GET(request) {
     ];
     const params = [];
 
-    // If a scoped Boys/Girls Warden session cookie is present, enforce hostel isolation
+    // Require authenticated Warden, Correspondent, or Admin session
     let wardenHostel = "ALL";
     const rawCookie = request.cookies.get("dmi_session")?.value;
+    let parsedSession = null;
     if (rawCookie) {
       try {
-        const parsedSession = JSON.parse(rawCookie);
-        if (parsedSession?.id && String(parsedSession.role || "").toLowerCase() === "warden") {
-          const wRows = await query(
-            `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
-            [String(parsedSession.id).trim()]
-          );
-          if (wRows?.length) {
-            wardenHostel = normalizeHostelScope(wRows[0].assigned_hostel);
-          }
-        }
+        parsedSession = JSON.parse(rawCookie);
       } catch {
-        // Ignore malformed cookie in read-only fallback
+        try {
+          parsedSession = JSON.parse(decodeURIComponent(rawCookie));
+        } catch {
+          parsedSession = null;
+        }
       }
+    }
+
+    const sessionRole = String(parsedSession?.role || "").toLowerCase();
+    if (!parsedSession?.id || !["warden", "correspondent", "admin"].includes(sessionRole)) {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Warden or Administrator session required." },
+        { status: parsedSession?.id ? 403 : 401 }
+      );
+    }
+
+    if (sessionRole === "warden") {
+      const wRows = await query(
+        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+        [String(parsedSession.id).trim()]
+      );
+      if (!wRows?.length) {
+        return NextResponse.json(
+          { ok: false, message: "Forbidden: Warden account not found." },
+          { status: 403 }
+        );
+      }
+      wardenHostel = normalizeHostelScope(wRows[0].assigned_hostel);
     }
 
     if (wardenHostel === "BOYS") {

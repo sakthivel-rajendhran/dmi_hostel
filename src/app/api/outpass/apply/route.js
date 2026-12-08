@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { query } from "@/lib/db/mysql.js";
+import { query, withTransaction } from "@/lib/db/mysql.js";
 import { resolveHomeOutpassReviewers } from "@/lib/services/reviewerAssignmentService.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 import {
@@ -8,8 +8,16 @@ import {
   insertNotificationIdempotent,
   getWardenRecipientsForStudent,
   recordApprovalHistory,
+  ensureOutpassNumberSequenceTable,
+  allocateNextOutpassNumber,
 } from "@/lib/server/outpassHelpers.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { resolveStudentHostel } from "@/lib/auth/wardenSession.js";
+import {
+  findActiveHolidayConfigForPass,
+  ensureHolidayOutpassTables,
+} from "@/lib/server/holidayOutpass.js";
+import { sendPushToUser } from "@/lib/server/webPush.js";
 
 export async function POST(request) {
   try {
@@ -266,6 +274,179 @@ export async function POST(request) {
     const guardianContact = body.guardianPhone || studentInfo.guardian_phone || null;
 
     const workflowType = isHome ? "HOME" : "LOCAL";
+
+    // Holiday Outpass Auto-Approval (strictly for eligible Home Passes during active Holiday Mode)
+    const studentHostelScope = resolveStudentHostel(studentInfo);
+    const activeHolidayConfig = isHome
+      ? await findActiveHolidayConfigForPass({
+          hostelScope: studentHostelScope,
+          departureTime: depTime,
+          submissionTime: new Date(),
+        })
+      : null;
+
+    if (isHome && activeHolidayConfig) {
+      await ensureOutpassNumberSequenceTable();
+      await ensureHolidayOutpassTables();
+
+      const holidayRemark = `HOLIDAY_AUTO_APPROVAL: ${activeHolidayConfig.holiday_name} (${activeHolidayConfig.start_date} to ${activeHolidayConfig.end_date})`;
+      const actingWardenName = activeHolidayConfig.activated_by_name || activeHolidayConfig.activated_by || "Hostel Warden";
+      const qrToken = `DMI-QR-${passId}-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+
+      const txResult = await withTransaction(async (conn) => {
+        if (idempotencyKey) {
+          const [dupRows] = await conn.execute(
+            `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
+             FROM outpasses
+             WHERE student_id = ? AND idempotency_key = ?
+             LIMIT 1`,
+            [stuId, idempotencyKey]
+          );
+          if (dupRows?.length) {
+            return { duplicate: true, row: dupRows[0] };
+          }
+        }
+
+        const allocatedPassNumber = await allocateNextOutpassNumber(conn);
+
+        await conn.execute(
+          `INSERT INTO outpasses (
+             id, pass_number, student_id, type, destination, reason,
+             departure_time, expected_return_time, status, emergency, guardian_consent, guardian_phone,
+             student_name, department, year, room_number, floor,
+             outpass_type, workflow_type, overall_status,
+             staff_approval_status, hod_approval_status, warden_approval_status,
+             warden_approved_by, warden_approved_at, warden_remarks, warden_reason,
+             qr_token, qr_generated_at, approval_type, holiday_config_id,
+             student_contact, guardian_contact, idempotency_key
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HOME', 'APPROVED', 'NOT_REQUIRED', 'NOT_REQUIRED', 'APPROVED', ?, NOW(), ?, ?, ?, NOW(), 'HOLIDAY_AUTO_APPROVAL', ?, ?, ?, ?)`,
+          [
+            passId,
+            allocatedPassNumber,
+            stuId,
+            passType,
+            body.destination,
+            body.reason || "Holiday Home Outpass",
+            depTime,
+            retTime,
+            Boolean(body.emergency),
+            Boolean(body.guardianConsent !== false),
+            guardianContact,
+            studentName,
+            department,
+            year,
+            roomNumber,
+            floor,
+            passType,
+            actingWardenName,
+            holidayRemark,
+            holidayRemark,
+            qrToken,
+            activeHolidayConfig.id,
+            studentContact,
+            guardianContact,
+            idempotencyKey,
+          ]
+        );
+
+        const logId = `HLOG-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+        await conn.execute(
+          `INSERT INTO holiday_outpass_logs (
+             id, holiday_config_id, holiday_name, outpass_id, pass_number,
+             student_id, student_name, department, room_number, hostel_scope,
+             destination, departure_time, expected_return_time,
+             approval_type, acting_warden_id, acting_warden_name
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HOLIDAY_AUTO_APPROVAL', ?, ?)`,
+          [
+            logId,
+            activeHolidayConfig.id,
+            activeHolidayConfig.holiday_name,
+            passId,
+            allocatedPassNumber,
+            stuId,
+            studentName,
+            department,
+            roomNumber,
+            studentHostelScope,
+            body.destination,
+            depTime,
+            retTime,
+            activeHolidayConfig.activated_by,
+            actingWardenName,
+          ]
+        );
+
+        await conn.execute(
+          `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
+           VALUES (?, 'approved', ?, ?, ?, NOW())`,
+          [
+            passId,
+            `Holiday Auto-Approval & Gate Pass Issued (${activeHolidayConfig.holiday_name})`,
+            actingWardenName,
+            holidayRemark,
+          ]
+        );
+
+        const histId = `HIST-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+        await conn.execute(
+          `INSERT INTO outpass_approval_history (
+             id, outpass_id, actor_user_id, actor_name, actor_role,
+             action, previous_status, new_status, remarks
+           ) VALUES (?, ?, ?, ?, 'warden', 'HOLIDAY_AUTO_APPROVAL', 'NEW', 'APPROVED', ?)`,
+          [histId, passId, activeHolidayConfig.activated_by, actingWardenName, holidayRemark]
+        ).catch(() => {});
+
+        return { duplicate: false, passNumber: allocatedPassNumber };
+      });
+
+      if (txResult.duplicate) {
+        return NextResponse.json({
+          ok: true,
+          data: txResult.row,
+          isRetry: true,
+          message: "Home Pass application already submitted.",
+        });
+      }
+
+      await insertNotificationIdempotent({
+        userId: stuId,
+        title: `Holiday Home Pass Approved (${txResult.passNumber})`,
+        message: `Your Home Pass to ${body.destination} was automatically approved under ${activeHolidayConfig.holiday_name}. Gate Pass ${txResult.passNumber} is ready.`,
+        type: "pass_approved",
+        passId,
+        eventKey: `HOLIDAY_APPROVE:${passId}:STUDENT`,
+      });
+      sendPushToUser(stuId, {
+        title: `Holiday Home Pass Approved (${txResult.passNumber})`,
+        body: `Your Home Pass to ${body.destination} was automatically approved. Gate Pass ${txResult.passNumber} is ready.`,
+        type: "pass_approved",
+        passId,
+        url: `/student/passes/${passId}`,
+        eventKey: `HOLIDAY_APPROVE:${passId}:STUDENT`,
+      }).catch(() => {});
+
+      return NextResponse.json({
+        ok: true,
+        holidayAutoApproved: true,
+        data: {
+          id: passId,
+          pass_number: txResult.passNumber,
+          student_id: stuId,
+          student_name: studentName,
+          department,
+          year,
+          room_number: roomNumber || "—",
+          outpass_type: passType,
+          destination: body.destination,
+          departure_time: depTime,
+          expected_return_time: retTime,
+          overall_status: "APPROVED",
+          approval_type: "HOLIDAY_AUTO_APPROVAL",
+        },
+        message: `Home Pass automatically approved under Holiday Mode (${activeHolidayConfig.holiday_name}). Gate Pass ${txResult.passNumber} issued!`,
+      });
+    }
+
     let overallStatus = "PENDING_WARDEN";
     let staffApprovalStatus = "NOT_REQUIRED";
     let hodApprovalStatus = "NOT_REQUIRED";
@@ -380,6 +561,14 @@ export async function POST(request) {
         passId,
         eventKey: `SUBMIT:${passId}:STAFF`,
       });
+      sendPushToUser(assignedStaffUserId, {
+        title: `New Home Outpass: ${studentName}`,
+        body: `${department} Year ${year} · To ${body.destination}`,
+        type: "pass_submitted",
+        passId,
+        url: "/staff/requests",
+        eventKey: `SUBMIT:${passId}:STAFF`,
+      }).catch(() => {});
     }
 
     // Notify Assigned HOD Reviewer for Home Outpass
@@ -392,13 +581,21 @@ export async function POST(request) {
         passId,
         eventKey: `SUBMIT:${passId}:HOD`,
       });
+      sendPushToUser(assignedHodUserId, {
+        title: `New Home Outpass: ${studentName}`,
+        body: `${department} Year ${year} · To ${body.destination}`,
+        type: "pass_submitted",
+        passId,
+        url: "/hod/requests",
+        eventKey: `SUBMIT:${passId}:HOD`,
+      }).catch(() => {});
     }
 
     // Notify appropriate Hostel Warden(s) immediately upon submission
     const wardenIds = await getWardenRecipientsForStudent(studentInfo);
     await Promise.all(
-      wardenIds.map((wId) =>
-        insertNotificationIdempotent({
+      wardenIds.map(async (wId) => {
+        await insertNotificationIdempotent({
           userId: wId,
           title: isEmergencyPass
             ? `URGENT: Emergency Medical Pass - ${studentName}`
@@ -409,8 +606,18 @@ export async function POST(request) {
           type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
           passId,
           eventKey: `SUBMIT:${passId}:WARDEN`,
-        })
-      )
+        });
+        await sendPushToUser(wId, {
+          title: isEmergencyPass
+            ? `URGENT: Emergency Pass - ${studentName}`
+            : `New ${passType}: ${studentName}`,
+          body: `${department} Year ${year} · To ${body.destination}`,
+          type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+          passId,
+          url: "/warden/approvals",
+          eventKey: `SUBMIT:${passId}:WARDEN:${wId}`,
+        }).catch(() => {});
+      })
     );
 
     const createdRecord = {

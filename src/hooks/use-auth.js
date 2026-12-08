@@ -10,29 +10,45 @@ export function useAuth() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshSession = useCallback(() => {
+  const refreshSession = useCallback(async () => {
     const current = authService.getCurrentSession();
-    setSession(current);
+    if (current) {
+      setSession(current);
+      setLoading(false);
+      return;
+    }
+    const restored = await authService.restoreSessionFromServer();
+    setSession(restored);
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    let mounted = true;
     const initTimer = setTimeout(() => {
-      refreshSession();
+      if (mounted) void refreshSession();
     }, 0);
 
-    // Listen for storage changes across tabs or dev panel switches
+    // Listen for storage changes across tabs or session updates
     const handleStorage = (e) => {
       if (e.key === "dmi_auth_session_v2") {
-        refreshSession();
+        void refreshSession();
+      }
+    };
+    const handleUpdated = (e) => {
+      if (e?.detail !== undefined) {
+        setSession(e.detail);
+        setLoading(false);
+      } else {
+        void refreshSession();
       }
     };
     window.addEventListener("storage", handleStorage);
-    window.addEventListener("dmi_session_updated", refreshSession);
+    window.addEventListener("dmi_session_updated", handleUpdated);
     return () => {
+      mounted = false;
       clearTimeout(initTimer);
       window.removeEventListener("storage", handleStorage);
-      window.removeEventListener("dmi_session_updated", refreshSession);
+      window.removeEventListener("dmi_session_updated", handleUpdated);
     };
   }, [refreshSession]);
 

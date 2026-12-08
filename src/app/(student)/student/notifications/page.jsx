@@ -164,7 +164,7 @@ export default function StudentNotificationsPage() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4 pb-[calc(var(--tabbar-h)+1.5rem)] lg:pb-8">
+    <div className="max-w-2xl mx-auto space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

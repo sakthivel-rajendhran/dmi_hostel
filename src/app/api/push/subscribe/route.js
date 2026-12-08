@@ -1,31 +1,24 @@
 import { NextResponse } from "next/server";
+import { verifyServerSession } from "@/lib/auth/session.js";
 import {
   getPushSubscriptionStatus,
   getVapidPublicKey,
+  isValidPushEndpoint,
   savePushSubscription,
 } from "@/lib/server/webPush.js";
 
 export const dynamic = "force-dynamic";
 
-function getSessionUser(request) {
-  const sessionCookie = request.cookies.get("dmi_session")?.value;
-  if (!sessionCookie) return null;
-  try {
-    return JSON.parse(sessionCookie);
-  } catch {
-    return null;
-  }
-}
-
 export async function GET(request) {
   try {
-    const sessionUser = getSessionUser(request);
-    if (!sessionUser?.id) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
-        { status: 401 }
+        { ok: false, code: verification.code, message: verification.message },
+        { status: verification.status }
       );
     }
+    const sessionUser = verification.session;
 
     const { searchParams } = new URL(request.url);
     const endpoint = searchParams.get("endpoint") || "";
@@ -52,20 +45,26 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const sessionUser = getSessionUser(request);
-    if (!sessionUser?.id) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "You must be logged in to enable notifications." },
-        { status: 401 }
+        { ok: false, code: verification.code, message: "You must be logged in to enable notifications." },
+        { status: verification.status }
       );
     }
+    const sessionUser = verification.session;
 
     const body = await request.json();
     const subscription = body?.subscription || body;
 
-    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    if (
+      !subscription?.endpoint ||
+      !isValidPushEndpoint(subscription.endpoint) ||
+      !subscription?.keys?.p256dh ||
+      !subscription?.keys?.auth
+    ) {
       return NextResponse.json(
-        { ok: false, code: "INVALID_SUBSCRIPTION", message: "Invalid browser push subscription payload." },
+        { ok: false, code: "INVALID_SUBSCRIPTION", message: "Invalid browser push subscription payload (HTTPS endpoint required)." },
         { status: 400 }
       );
     }

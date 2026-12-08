@@ -14,6 +14,8 @@ import { getPolicy } from "./settingsService.js";
 import { isLetterSatisfied } from "./letterService.js";
 import { formatTime12h } from "@/lib/utils/format.js";
 
+const inFlightListPassRequests = new Map();
+
 /**
  * List passes with filtering, search and pagination
  * @param {object} [params]
@@ -28,28 +30,39 @@ export async function listPasses({ page = 1, pageSize = 20, studentId = "", stat
       if (type && type !== "all") params.set("type", type);
       if (search) params.set("search", search);
 
-      const res = await fetch(`/api/outpass/list?${params.toString()}`, {
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.ok && Array.isArray(json.data)) {
-          let list = [...json.data];
-          // Sort newest to oldest by default
-          list.sort((a, b) => {
-            const timeA = new Date(a.fromTime || a.departureTime || a.appliedAt || a.createdAt).getTime();
-            const timeB = new Date(b.fromTime || b.departureTime || b.appliedAt || b.createdAt).getTime();
-            return sort === "oldest" ? timeA - timeB : timeB - timeA;
+      const url = `/api/outpass/list?${params.toString()}`;
+      let pending = inFlightListPassRequests.get(url);
+      if (!pending) {
+        pending = fetch(url, {
+          credentials: "include",
+          cache: "no-store",
+        })
+          .then(async (res) => {
+            if (!res.ok) return null;
+            return res.json();
+          })
+          .finally(() => {
+            inFlightListPassRequests.delete(url);
           });
-          const paginationMeta = paginate(list, page, pageSize);
-          return successResponse(paginationMeta.items, {
-            total: paginationMeta.total,
-            page: paginationMeta.page,
-            pageSize: paginationMeta.pageSize,
-            totalPages: paginationMeta.totalPages,
-          });
-        }
+        inFlightListPassRequests.set(url, pending);
+      }
+
+      const json = await pending;
+      if (json?.ok && Array.isArray(json.data)) {
+        let list = [...json.data];
+        // Sort newest to oldest by default
+        list.sort((a, b) => {
+          const timeA = new Date(a.fromTime || a.departureTime || a.appliedAt || a.createdAt).getTime();
+          const timeB = new Date(b.fromTime || b.departureTime || b.appliedAt || b.createdAt).getTime();
+          return sort === "oldest" ? timeA - timeB : timeB - timeA;
+        });
+        const paginationMeta = paginate(list, page, pageSize);
+        return successResponse(paginationMeta.items, {
+          total: paginationMeta.total,
+          page: paginationMeta.page,
+          pageSize: paginationMeta.pageSize,
+          totalPages: paginationMeta.totalPages,
+        });
       }
       return errorResponse("API_ERROR", "Failed to load passes from MySQL database.");
     } catch (e) {

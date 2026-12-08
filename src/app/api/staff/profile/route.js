@@ -1,16 +1,50 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
+
 /**
  * GET /api/staff/profile?userId=...
  * Retrieves authenticated Staff or HOD profile details directly from MySQL.
  */
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
+    if (sessionRole === "student") {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Staff or administrator session required." },
+        { status: 403 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
-    const userId =
+    const requestedId =
       searchParams.get("userId") ||
       request.headers.get("x-user-id");
+    const userId =
+      ["staff", "hod"].includes(sessionRole)
+        ? String(session.id).trim()
+        : (requestedId || String(session.id).trim());
 
     if (!userId) {
       return NextResponse.json(
@@ -92,10 +126,28 @@ export async function GET(request) {
  */
 export async function PUT(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
+    if (sessionRole === "student") {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Staff or administrator session required." },
+        { status: 403 }
+      );
+    }
+
     const userId = request.headers.get("x-user-id");
     const body = await request.json().catch(() => ({}));
 
-    const targetId = String(body.userId || userId || "").trim();
+    const targetId = ["staff", "hod"].includes(sessionRole)
+      ? String(session.id).trim()
+      : String(body.userId || userId || session.id || "").trim();
     if (!targetId) {
       return NextResponse.json(
         { ok: false, message: "User ID is required to update profile." },

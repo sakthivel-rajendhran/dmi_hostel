@@ -7,6 +7,8 @@ import { notificationService } from "@/lib/services/notificationService.js";
 export function useNotifications(filters = {}) {
   return useQuery({
     queryKey: queryKeys.notifications.list(filters),
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const res = await notificationService.listNotifications(filters);
       if (!res.ok) throw new Error(res.message);
@@ -18,6 +20,8 @@ export function useNotifications(filters = {}) {
 export function useMyNotifications(studentId, filters = {}) {
   return useQuery({
     queryKey: queryKeys.notifications.list({ studentId, ...filters }),
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const res = await notificationService.listNotifications({ studentId, ...filters });
       if (!res.ok) throw new Error(res.message);

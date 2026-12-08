@@ -269,7 +269,7 @@ export default function WardenComplaintsPage() {
   const resolutionPhotos = (detail?.attachments || []).filter((a) => a.fileType === "resolution_photo");
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4">
       <div>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
           Complaint Management

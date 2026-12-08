@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock.js";
 import {
   LayoutDashboard,
   CheckSquare,
+  CalendarCheck,
   QrCode,
   Users,
   Bed,
@@ -43,12 +45,14 @@ import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
 import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
+import { PortalFooter } from "./PortalFooter.jsx";
 import { cn } from "@/lib/utils/cn.js";
 
 // Icon mapping helper
 const ICON_MAP = {
   LayoutDashboard,
   CheckSquare,
+  CalendarCheck,
   QrCode,
   Users,
   Bed,
@@ -79,6 +83,17 @@ export function DashboardShell({ children }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  const mobileDrawerRef = useRef(null);
+
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    if (isMobileOpen) {
+      setIsMobileOpen(false);
+    }
+  }
+
+  useBodyScrollLock(isMobileOpen, mobileDrawerRef, () => setIsMobileOpen(false));
 
   // Read sidebar collapsed preference
   useEffect(() => {
@@ -259,12 +274,15 @@ export function DashboardShell({ children }) {
         <div className="fixed inset-0 z-50 flex lg:hidden print:hidden" role="dialog" aria-modal="true">
           {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity touch-none"
             onClick={() => setIsMobileOpen(false)}
             aria-hidden="true"
           />
           {/* Drawer Body - Always full mobile width (280px-300px, max 85vw) */}
-          <div className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto animate-scale-in border-r border-slate-200 dark:border-slate-800">
+          <div
+            ref={mobileDrawerRef}
+            className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto overscroll-contain animate-scale-in border-r border-slate-200 dark:border-slate-800"
+          >
             <div>
               {/* Drawer Brand Header with Close Button */}
               <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-slate-800/80">
@@ -412,8 +430,11 @@ export function DashboardShell({ children }) {
         </header>
 
         {/* Content body */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
-          <PageTransition>{children}</PageTransition>
+        <main className="flex-1 flex flex-col p-3.5 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:m-0 print:max-w-none">
+          <div className="flex-1">
+            <PageTransition>{children}</PageTransition>
+          </div>
+          <PortalFooter />
         </main>
       </div>
     </div>

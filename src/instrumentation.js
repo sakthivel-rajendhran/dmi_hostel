@@ -7,6 +7,16 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     console.log("[Instrumentation] Initializing server-side background tasks...");
 
+    // Pre-warm MySQL/TiDB Cloud connection pool to prevent cold first-login timeouts
+    import("@/lib/db/mysql.js")
+      .then(({ warmupPool }) => warmupPool())
+      .then((res) => {
+        if (!res?.ok) {
+          console.warn("[Instrumentation] MySQL pool warmup warning:", res?.code || res?.message);
+        }
+      })
+      .catch(() => {});
+
     // Schedule 3-month automated outpass retention cleanup
     // Grace period of 15s after startup, then every 24 hours
     setTimeout(async () => {

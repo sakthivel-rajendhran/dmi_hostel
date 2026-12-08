@@ -133,8 +133,27 @@ export function DepartmentRequests({ role = "staff" }) {
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [recommendNote, setRecommendNote] = useState("Academic standing verified and cleared.");
   const [declineNote, setDeclineNote] = useState("");
+  const [approvalEnabled, setApprovalEnabled] = useState(true);
 
   const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    const endpoint = isHod
+      ? "/api/hod/settings/approval-status"
+      : "/api/staff/settings/approval-status";
+    fetch(endpoint, { credentials: "include", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json?.ok && typeof json.enabled === "boolean") {
+          setApprovalEnabled(json.enabled);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isHod]);
 
   // Queries & Mutations
   const { data: passes = [], isLoading, refetch } = useRecommendQueue({
@@ -387,6 +406,7 @@ export function DepartmentRequests({ role = "staff" }) {
           </Button>
           <Button
             size="sm"
+            disabled={!approvalEnabled}
             onClick={() => setIsBulkModalOpen(true)}
             leftIcon={Layers}
             className={cn(
@@ -398,6 +418,14 @@ export function DepartmentRequests({ role = "staff" }) {
           </Button>
         </div>
       </PageHeader>
+
+      {!approvalEnabled && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs font-medium text-amber-900 dark:text-amber-200">
+          {isHod
+            ? "HOD Approval Status is currently turned OFF in HOD Settings. New approval and rejection decisions are disabled while existing requests and decisions remain intact."
+            : "Staff Approval Status is currently turned OFF in Staff Settings. New recommendations are disabled while existing requests and recommendations remain intact."}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-none pb-0.5">
@@ -746,7 +774,7 @@ export function DepartmentRequests({ role = "staff" }) {
                               size="sm"
                               className="flex-1 sm:flex-none text-xs whitespace-nowrap"
                               leftIcon={XCircle}
-                              disabled={recommendMutation.isPending || isAlreadyDecided || alreadyActedByMe}
+                              disabled={!approvalEnabled || recommendMutation.isPending || isAlreadyDecided || alreadyActedByMe}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setActionPass(pass);
@@ -762,6 +790,7 @@ export function DepartmentRequests({ role = "staff" }) {
                               className="flex-1 sm:flex-none text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap"
                               leftIcon={CheckCircle2}
                               disabled={
+                                !approvalEnabled ||
                                 recommendMutation.isPending ||
                                 isAlreadyDecided ||
                                 alreadyActedByMe ||

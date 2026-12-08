@@ -1,27 +1,19 @@
 import { NextResponse } from "next/server";
+import { verifyServerSession } from "@/lib/auth/session.js";
 import { getPushSubscriptionStatus, removePushSubscription } from "@/lib/server/webPush.js";
 
 export const dynamic = "force-dynamic";
 
-function getSessionUser(request) {
-  const sessionCookie = request.cookies.get("dmi_session")?.value;
-  if (!sessionCookie) return null;
-  try {
-    return JSON.parse(sessionCookie);
-  } catch {
-    return null;
-  }
-}
-
 async function handleUnsubscribe(request) {
   try {
-    const sessionUser = getSessionUser(request);
-    if (!sessionUser?.id) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
-        { status: 401 }
+        { ok: false, code: verification.code, message: verification.message },
+        { status: verification.status }
       );
     }
+    const sessionUser = verification.session;
 
     let endpoint = "";
     try {

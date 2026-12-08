@@ -515,7 +515,7 @@ export default function StudentProfilePage() {
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto space-y-5 pb-28 md:pb-12 text-slate-800 select-none animate-in fade-in duration-300">
+    <div className="w-full max-w-4xl mx-auto space-y-5 text-slate-800 select-none animate-in fade-in duration-300">
       {/* ========================================================= */}
       {/* 0. PROFILE COMPLETION PROGRESS BAR (80% REQUIREMENT)      */}
       {/* ========================================================= */}
@@ -597,32 +597,55 @@ export default function StudentProfilePage() {
           {/* 1. PHOTO SECTION: Large Circular Profile Photo         */}
           {/* ===================================================== */}
           <div className="flex flex-col items-center justify-center shrink-0 w-20 sm:w-44 md:w-56 lg:w-[260px] my-auto self-center">
-            <div
-              data-testid="student-profile-photo-display"
-              className="relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square"
-            >
-              {hasPhoto ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={activePhoto}
-                  alt={formattedDisplayName}
-                  onError={() => setPhotoLoadError(true)}
-                  className="w-full h-full object-cover object-center"
-                />
-              ) : (
-                <div
-                  data-testid="student-initials-fallback"
-                  className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
-                >
-                  {studentInitials}
-                </div>
-              )}
+            <div className="relative">
+              <div
+                data-testid="student-profile-photo-display"
+                className="relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square"
+              >
+                {hasPhoto ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activePhoto}
+                    alt={formattedDisplayName}
+                    onError={() => setPhotoLoadError(true)}
+                    className="w-full h-full object-cover object-center"
+                  />
+                ) : (
+                  <div
+                    data-testid="student-initials-fallback"
+                    className="w-full h-full flex items-center justify-center bg-primary/10 text-primary font-bold text-2xl sm:text-4xl lg:text-5xl select-none"
+                  >
+                    {studentInitials}
+                  </div>
+                )}
 
-              {isUploadingPhoto && (
-                <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
-                </div>
-              )}
+                {isUploadingPhoto && (
+                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                data-testid="profile-photo-pencil-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!isUploadingPhoto) {
+                    fileInputRef.current?.click();
+                  }
+                }}
+                disabled={isUploadingPhoto}
+                aria-label="Edit Profile Photo"
+                title="Change Profile Photo"
+                className="absolute bottom-0 right-0 sm:bottom-2 sm:right-2 w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200/90 shadow-md flex items-center justify-center text-slate-700 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer disabled:opacity-60"
+              >
+                {isUploadingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin text-primary" />
+                ) : (
+                  <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
             </div>
 
             {/* Hidden file input */}
@@ -893,21 +916,15 @@ export default function StudentProfilePage() {
                   <button
                     type="button"
                     data-testid="personal-info-pencil-btn"
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setIsEditingProfile(true);
-                      if (!isUploadingPhoto) {
-                        fileInputRef.current?.click();
-                      }
                     }}
                     aria-label="Edit Student Profile"
-                    title="Edit Student Profile & Photo"
+                    title="Edit Student Profile"
                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-slate-100 border border-slate-200/90 shadow-xs flex items-center justify-center text-slate-600 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0"
                   >
-                    {isUploadingPhoto ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
-                    ) : (
-                      <Pencil className="w-3.5 h-3.5" />
-                    )}
+                    <Pencil className="w-3.5 h-3.5" />
                   </button>
                 </div>
 

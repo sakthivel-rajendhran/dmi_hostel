@@ -1,8 +1,55 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
+
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
 
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
+    if (!["warden", "staff", "hod", "correspondent", "admin", "gate"].includes(sessionRole)) {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Insufficient permissions to view security logs." },
+        { status: 403 }
+      );
+    }
+
+    let wardenHostelFilter = "";
+    if (sessionRole === "warden") {
+      const wRows = await query(
+        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+        [String(session.id).trim()]
+      );
+      const scope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+      if (scope === "BOYS") {
+        wardenHostelFilter =
+          "AND (UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))";
+      } else if (scope === "GIRLS") {
+        wardenHostelFilter =
+          "AND (UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))";
+      }
+    }
+
     const { searchParams } = new URL(request.url);
     const type = (searchParams.get("type") || "").trim().toUpperCase();
     const search = (searchParams.get("search") || "").trim().toLowerCase();
@@ -55,7 +102,9 @@ export async function GET(request) {
         OR o.actual_return_time IS NOT NULL 
         OR o.status IN ('out', 'overdue', 'returned')
       )
+      ${wardenHostelFilter}
       ORDER BY last_timestamp DESC
+      LIMIT 300
     `;
 
     let rows = await query(sql);
