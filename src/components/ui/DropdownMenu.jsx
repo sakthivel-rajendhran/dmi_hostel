@@ -103,20 +103,48 @@ export function DropdownMenu({ trigger, items = [], align = "right", className =
       }
     };
 
-    const handleScrollOrResize = () => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
+
+    const handleScroll = (e) => {
+      if (menuRef.current && e?.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleTouchMove = (e) => {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(e.target) &&
+        containerRef.current &&
+        !containerRef.current.contains(e.target)
+      ) {
+        setOpen(false);
+      }
+    };
+
+    const handleResize = () => {
       setOpen(false);
     };
 
     document.addEventListener("mousedown", handleOutside, true);
-    document.addEventListener("touchstart", handleOutside, true);
-    window.addEventListener("scroll", handleScrollOrResize, { capture: true, passive: true });
-    window.addEventListener("resize", handleScrollOrResize, { passive: true });
+    document.addEventListener("touchstart", handleOutside, { capture: true, passive: true });
+    document.addEventListener("touchmove", handleTouchMove, { capture: true, passive: true });
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
+    window.addEventListener("resize", handleResize, { passive: true });
 
     return () => {
       document.removeEventListener("mousedown", handleOutside, true);
       document.removeEventListener("touchstart", handleOutside, true);
-      window.removeEventListener("scroll", handleScrollOrResize, true);
-      window.removeEventListener("resize", handleScrollOrResize);
+      document.removeEventListener("touchmove", handleTouchMove, true);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("resize", handleResize);
     };
   }, [open]);
 

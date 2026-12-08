@@ -21,55 +21,46 @@ export async function GET(request) {
     const complaintParams =
       auth.wardenScope === "BOYS" || auth.wardenScope === "GIRLS" ? [auth.wardenScope] : [];
 
-    const [
-      studentAggRows,
-      outpassAggRows,
-      campusOutRows,
-      complaintsRows,
-      recentPasses,
-    ] = await Promise.all([
-      query(`
-        SELECT
-          COUNT(*) AS totalRegistered,
-          COALESCE(SUM(s.account_status = 'APPROVED' AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'), 0) AS activeApproved,
-          COALESCE(SUM(s.account_status IN ('PENDING_WARDEN', 'PENDING')), 0) AS pendingStudents,
-          COALESCE(SUM(s.account_status = 'REJECTED'), 0) AS rejectedStudents,
-          COALESCE(SUM(s.room_number IS NOT NULL AND s.room_number != '' AND s.allocation_status = 'accepted' AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'), 0) AS allocatedStudents
-        FROM students s
-        WHERE 1=1 ${hostelFilter}
-      `),
-      query(`
-        SELECT
-          COALESCE(SUM(o.type = 'Local Pass' AND o.status = 'pending'), 0) AS pendingLocalPasses,
-          COALESCE(SUM(o.type = 'Home Pass' AND o.status IN ('pending', 'recommended') AND COALESCE(o.hod_approval_status, 'PENDING') = 'PENDING'), 0) AS pendingHomePasses,
-          COALESCE(SUM(o.status = 'overdue' OR (o.status = 'out' AND o.expected_return_time < NOW())), 0) AS overdueStudents
-        FROM outpasses o
-        JOIN students s ON (s.student_id = o.student_id OR s.id = o.student_id)
-        WHERE 1=1 ${hostelFilter}
-      `),
-      query(`
-        SELECT
-          COUNT(DISTINCT CASE
-            WHEN (o.status IN ('out', 'overdue') OR (o.actual_exit_time IS NOT NULL AND o.actual_return_time IS NULL))
-              AND o.status NOT IN ('returned', 'rejected', 'cancelled')
-            THEN o.student_id
-          END) AS campusOut,
-          COUNT(DISTINCT CASE
-            WHEN (o.status IN ('out', 'overdue') OR (o.actual_exit_time IS NOT NULL AND o.actual_return_time IS NULL))
-              AND o.status NOT IN ('returned', 'rejected', 'cancelled')
-              AND LOWER(o.type) LIKE '%home%'
-            THEN o.student_id
-          END) AS homeOut
-        FROM outpasses o
-        JOIN students s ON (s.student_id = o.student_id OR s.id = o.student_id)
-        WHERE s.account_status = 'APPROVED'
-          AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'
-          ${hostelFilter}
-      `),
+    const [summaryRows, recentPasses] = await Promise.all([
       query(
-        `SELECT COUNT(*) AS c FROM hostel_complaints WHERE status NOT IN ('Resolved', 'Rejected') ${complaintHostelFilter}`,
+        `SELECT
+          (SELECT COUNT(*) FROM students s WHERE 1=1 ${hostelFilter}) AS totalRegistered,
+          (SELECT COALESCE(SUM(s.account_status = 'APPROVED' AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS activeApproved,
+          (SELECT COALESCE(SUM(s.account_status IN ('PENDING_WARDEN', 'PENDING')), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS pendingStudents,
+          (SELECT COALESCE(SUM(s.account_status = 'REJECTED'), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS rejectedStudents,
+          (SELECT COALESCE(SUM(s.room_number IS NOT NULL AND s.room_number != '' AND s.allocation_status = 'accepted' AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS allocatedStudents,
+          (SELECT COUNT(*) FROM hostel_complaints WHERE status NOT IN ('Resolved', 'Rejected') ${complaintHostelFilter}) AS complaintsCount,
+          oAgg.pendingLocalPasses,
+          oAgg.pendingHomePasses,
+          oAgg.overdueStudents,
+          oAgg.campusOut,
+          oAgg.homeOut
+        FROM (
+          SELECT
+            COALESCE(SUM(o.type = 'Local Pass' AND o.status = 'pending'), 0) AS pendingLocalPasses,
+            COALESCE(SUM(o.type = 'Home Pass' AND o.status IN ('pending', 'recommended') AND COALESCE(o.hod_approval_status, 'PENDING') = 'PENDING'), 0) AS pendingHomePasses,
+            COALESCE(SUM(o.status = 'overdue' OR (o.status = 'out' AND o.expected_return_time < NOW())), 0) AS overdueStudents,
+            COUNT(DISTINCT CASE
+              WHEN s.account_status = 'APPROVED'
+                AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'
+                AND (o.status IN ('out', 'overdue') OR (o.actual_exit_time IS NOT NULL AND o.actual_return_time IS NULL))
+                AND o.status NOT IN ('returned', 'rejected', 'cancelled')
+              THEN o.student_id
+            END) AS campusOut,
+            COUNT(DISTINCT CASE
+              WHEN s.account_status = 'APPROVED'
+                AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'
+                AND (o.status IN ('out', 'overdue') OR (o.actual_exit_time IS NOT NULL AND o.actual_return_time IS NULL))
+                AND o.status NOT IN ('returned', 'rejected', 'cancelled')
+                AND LOWER(o.type) LIKE '%home%'
+              THEN o.student_id
+            END) AS homeOut
+          FROM outpasses o
+          JOIN students s ON (s.student_id = o.student_id OR s.id = o.student_id)
+          WHERE 1=1 ${hostelFilter}
+        ) oAgg`,
         complaintParams
-      ).catch(() => [{ c: 0 }]),
+      ),
       query(
         `SELECT
           o.id, o.pass_number, o.type, o.status, o.destination, o.created_at, o.updated_at,
@@ -82,9 +73,10 @@ export async function GET(request) {
       ),
     ]);
 
-    const sAgg = studentAggRows?.[0] || {};
-    const oAgg = outpassAggRows?.[0] || {};
-    const outAgg = campusOutRows?.[0] || {};
+    const sAgg = summaryRows?.[0] || {};
+    const oAgg = sAgg;
+    const outAgg = sAgg;
+    const complaintsRows = [{ c: sAgg.complaintsCount || 0 }];
 
     const totalStudents = Number(sAgg.activeApproved || 0);
     const campusOut = Number(outAgg.campusOut || 0);

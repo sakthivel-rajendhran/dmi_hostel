@@ -4,6 +4,7 @@ import { ensureSystemSettingsTable } from "@/lib/server/fallbackPolicy.js";
 import {
   POLICY_DEFINITIONS,
   getHostelPolicies,
+  invalidateHostelPoliciesCache,
   parsePolicyValue,
   validatePolicyEntry,
 } from "@/lib/server/hostelPolicy.js";
@@ -192,6 +193,7 @@ export async function PUT(request) {
       }
 
       await conn.commit();
+      invalidateHostelPoliciesCache();
     } catch (txErr) {
       await conn.rollback();
       throw txErr;
@@ -200,7 +202,7 @@ export async function PUT(request) {
     }
 
     const [{ policies, lastUpdated }, auditTrail] = await Promise.all([
-      getHostelPolicies(),
+      getHostelPolicies({ forceRefresh: true }),
       fetchPolicyAuditTrail(),
     ]);
 

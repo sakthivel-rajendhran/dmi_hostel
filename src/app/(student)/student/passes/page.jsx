@@ -388,7 +388,7 @@ export default function StudentPassesPage() {
   }, [filteredPasses]);
 
   return (
-    <div className="space-y-4 lg:space-y-5 w-full min-w-0 pb-[calc(var(--tabbar-h)+1.5rem)] lg:pb-8">
+    <div className="space-y-4 lg:space-y-5 w-full min-w-0">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 lg:gap-4">
         <div className="min-w-0">

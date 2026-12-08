@@ -6,6 +6,7 @@ import {
   ensureSystemSettingsTable,
   getActiveFallbackPolicy,
 } from "@/lib/server/fallbackPolicy.js";
+import { invalidateHostelPoliciesCache } from "@/lib/server/hostelPolicy.js";
 
 const ALLOWED_POLICY_VIEW_ROLES = new Set(["warden", "correspondent", "admin", "hod", "staff"]);
 const ALLOWED_POLICY_EDIT_ROLES = new Set(["warden", "correspondent", "admin"]);
@@ -97,6 +98,7 @@ export async function PUT(request) {
          updated_at = CURRENT_TIMESTAMP`,
       [FALLBACK_POLICY_SETTING_KEY, requested, userRows[0].id]
     );
+    invalidateHostelPoliciesCache();
 
     return NextResponse.json({
       ok: true,

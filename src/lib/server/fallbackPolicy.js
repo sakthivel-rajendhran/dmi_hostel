@@ -7,47 +7,61 @@ export const FALLBACK_POLICIES = {
 
 export const FALLBACK_POLICY_SETTING_KEY = "warden_fallback_policy";
 
-let settingsTableEnsured = false;
-
 export async function ensureSystemSettingsTable(conn = null) {
-  if (settingsTableEnsured) return;
-  const sql = `
-    CREATE TABLE IF NOT EXISTS system_settings (
-      setting_key VARCHAR(64) PRIMARY KEY,
-      setting_value VARCHAR(128) NOT NULL,
-      updated_by VARCHAR(64) NULL,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `;
-  if (conn) {
-    await conn.execute(sql);
-  } else {
-    await query(sql);
+  if (globalThis.__dmiSettingsTableEnsured) return;
+  if (!globalThis.__dmiSettingsTablePromise) {
+    globalThis.__dmiSettingsTablePromise = (async () => {
+      const sql = `
+        CREATE TABLE IF NOT EXISTS system_settings (
+          setting_key VARCHAR(64) PRIMARY KEY,
+          setting_value VARCHAR(128) NOT NULL,
+          updated_by VARCHAR(64) NULL,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `;
+      if (conn) {
+        await conn.execute(sql);
+      } else {
+        await query(sql);
+      }
+      const seedSql = `
+        INSERT INTO system_settings (setting_key, setting_value)
+        VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE setting_key = setting_key
+      `;
+      if (conn) {
+        await conn.execute(seedSql, [FALLBACK_POLICY_SETTING_KEY, FALLBACK_POLICIES.OPTION_B]);
+      } else {
+        await query(seedSql, [FALLBACK_POLICY_SETTING_KEY, FALLBACK_POLICIES.OPTION_B]);
+      }
+      globalThis.__dmiSettingsTableEnsured = true;
+    })().catch((err) => {
+      globalThis.__dmiSettingsTablePromise = null;
+      throw err;
+    });
   }
-  const seedSql = `
-    INSERT INTO system_settings (setting_key, setting_value)
-    VALUES (?, ?)
-    ON DUPLICATE KEY UPDATE setting_key = setting_key
-  `;
-  if (conn) {
-    await conn.execute(seedSql, [FALLBACK_POLICY_SETTING_KEY, FALLBACK_POLICIES.OPTION_B]);
-  } else {
-    await query(seedSql, [FALLBACK_POLICY_SETTING_KEY, FALLBACK_POLICIES.OPTION_B]);
-  }
-  settingsTableEnsured = true;
+  return globalThis.__dmiSettingsTablePromise;
 }
 
 /**
  * Retrieve the active Warden fallback policy from MySQL system_settings.
+ * Uses the invalidated in-memory policy cache when outside a transaction (`conn === null`).
  * Defaults strictly to OPTION_B (BOTH_PENDING_FALLBACK).
  */
 export async function getActiveFallbackPolicy(conn = null) {
   try {
+    if (!conn) {
+      const { getHostelPolicies } = await import("@/lib/server/hostelPolicy.js");
+      const { policies } = await getHostelPolicies();
+      const cached = String(policies?.[FALLBACK_POLICY_SETTING_KEY] || "").trim().toUpperCase();
+      return cached === FALLBACK_POLICIES.OPTION_A
+        ? FALLBACK_POLICIES.OPTION_A
+        : FALLBACK_POLICIES.OPTION_B;
+    }
+
     await ensureSystemSettingsTable(conn);
     const sql = `SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1`;
-    const rows = conn
-      ? (await conn.execute(sql, [FALLBACK_POLICY_SETTING_KEY]))[0]
-      : await query(sql, [FALLBACK_POLICY_SETTING_KEY]);
+    const [rows] = await conn.execute(sql, [FALLBACK_POLICY_SETTING_KEY]);
     const val = String(rows?.[0]?.setting_value || "").trim().toUpperCase();
     return val === FALLBACK_POLICIES.OPTION_A
       ? FALLBACK_POLICIES.OPTION_A

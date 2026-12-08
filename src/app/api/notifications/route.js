@@ -2,10 +2,35 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { sendPushToAllStudents, sendPushToUser } from "@/lib/server/webPush.js";
 
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
+
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const role = String(session.role).toLowerCase();
     const { searchParams } = new URL(request.url);
-    const studentId = searchParams.get("studentId") || searchParams.get("userId") || "";
+    const requestedId = searchParams.get("studentId") || searchParams.get("userId") || "";
+    const studentId =
+      role === "student" ? String(session.studentId || session.id).trim() : requestedId;
     const unreadOnly = searchParams.get("unreadOnly") === "true";
     const category = searchParams.get("category") || "";
 
@@ -64,6 +89,21 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+    const role = String(session.role).toLowerCase();
+    if (!["warden", "staff", "hod", "correspondent", "admin"].includes(role)) {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Insufficient permissions to create notifications." },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const id = body.id || `NOTIF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const userId = body.userId || body.studentId || "all";

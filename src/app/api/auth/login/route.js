@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { query } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { createUserSession, applySessionCookies } from "@/lib/auth/session.js";
 
 function verifyStoredPassword(candidatePassword, storedPassword) {
   if (!candidatePassword) return false;
@@ -201,12 +202,24 @@ export async function POST(request) {
       mustChangePassword: Boolean(user.must_change_password),
     };
 
+    const cookiePayload = {
+      id: user.id,
+      studentId: user.student_id || user.id,
+      role: user.role,
+      name: user.name,
+      department: user.department || user.staff_department || "CSE",
+      assignedYears: parsedAssignedYears,
+      accountStatus: user.account_status,
+    };
+
+    const sessionRecord = await createUserSession(request, cookiePayload);
+
     const session = {
       user: userData,
       role: user.role,
       mustChangePassword: Boolean(user.must_change_password),
-      token: `dmi-mysql-token-${user.id}-${Date.now()}`,
       loginTime: new Date().toISOString(),
+      expiresAt: sessionRecord.expiresAt,
     };
 
     const response = NextResponse.json({
@@ -214,33 +227,21 @@ export async function POST(request) {
       data: session,
     });
 
-    const cookieOptions = {
-      path: "/",
-      httpOnly: false,
-      sameSite: "lax",
-      ...(rememberMe !== false ? { maxAge: 60 * 60 * 24 * 7 } : {}),
-    };
-
-    response.cookies.set(
-      "dmi_session",
-      JSON.stringify({
-        id: user.id,
-        studentId: user.student_id || user.id,
-        role: user.role,
-        name: user.name,
-        department: user.department || user.staff_department || "CSE",
-        assignedYears: parsedAssignedYears,
-        accountStatus: user.account_status,
-      }),
-      cookieOptions
-    );
+    applySessionCookies(response, request, sessionRecord, rememberMe !== false);
 
     return response;
   } catch (err) {
-    console.error("Login API error:", err);
+    console.error("Login API error:", { code: err?.code, message: err?.message });
+    const isConnErr = ["ECONNRESET", "ETIMEDOUT", "PROTOCOL_CONNECTION_LOST", "EPIPE", "ECONNREFUSED"].includes(err?.code);
     return NextResponse.json(
-      { ok: false, code: "DATABASE_ERROR", message: "Database connection failed during login." },
-      { status: 500 }
+      {
+        ok: false,
+        code: isConnErr ? "DATABASE_UNAVAILABLE" : "DATABASE_ERROR",
+        message: isConnErr
+          ? "Database connection timed out. Please try again in a moment."
+          : "Database connection failed during login.",
+      },
+      { status: isConnErr ? 503 : 500 }
     );
   }
 }

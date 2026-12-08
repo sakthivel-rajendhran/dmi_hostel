@@ -31,19 +31,25 @@ export async function login({ identifier, password, rememberMe = true }) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ identifier: cleanId, password: cleanPass, rememberMe }),
       });
       const json = await res.json();
       if (res.ok && json.ok && json.data) {
-        const serialized = JSON.stringify(json.data);
+        const safeSession = {
+          user: json.data.user,
+          role: json.data.role,
+          mustChangePassword: Boolean(json.data.mustChangePassword),
+          loginTime: json.data.loginTime,
+          expiresAt: json.data.expiresAt,
+        };
+        memorySession = safeSession;
         localStorage.removeItem(SESSION_KEY);
-        sessionStorage.removeItem(SESSION_KEY);
-        if (rememberMe !== false) {
-          localStorage.setItem(SESSION_KEY, serialized);
-        } else {
-          sessionStorage.setItem(SESSION_KEY, serialized);
-        }
-        return successResponse(json.data);
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeSession));
+        } catch {}
+        window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: safeSession }));
+        return successResponse(safeSession);
       }
       return errorResponse(json.code || "AUTH_FAILED", json.message || "Invalid credentials.");
     } catch (e) {
@@ -91,12 +97,15 @@ export async function changePassword(currentPassword, newPassword, confirmPasswo
         return errorResponse(data.code || "UPDATE_FAILED", data.message || "Failed to update password.");
       }
 
-      // Update session in localStorage
+      // Update UI session cache (never store tokens or passwords in localStorage)
       if (session?.user) {
         session.mustChangePassword = false;
         session.user.mustChangePassword = false;
-        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-        window.dispatchEvent(new Event("storage"));
+        memorySession = session;
+        localStorage.removeItem(SESSION_KEY);
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+        } catch {}
         window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: session }));
       }
 
@@ -115,15 +124,60 @@ export async function changePassword(currentPassword, newPassword, confirmPasswo
  * @returns {object|null}
  */
 export function getCurrentSession() {
+  if (memorySession) return memorySession;
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch (e) {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        memorySession = parsed;
+        return parsed;
+      }
+      // Remove any legacy localStorage token if present
+      if (localStorage.getItem(SESSION_KEY)) {
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch {
       // fallback to memorySession
     }
   }
   return memorySession;
+}
+
+/**
+ * Restores authenticated session from the 7-day HttpOnly cookie via MySQL-backed /api/auth/session.
+ */
+export async function restoreSessionFromServer() {
+  if (typeof window === "undefined") return null;
+  try {
+    const res = await fetch("/api/auth/session", {
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      memorySession = null;
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    const json = await res.json();
+    if (json?.ok && json?.data?.user) {
+      const safeSession = {
+        user: json.data.user,
+        role: json.data.role,
+        mustChangePassword: Boolean(json.data.mustChangePassword),
+        expiresAt: json.data.expiresAt,
+      };
+      memorySession = safeSession;
+      try {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeSession));
+      } catch {}
+      return safeSession;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -156,12 +210,24 @@ export function setSessionForTesting(sessionOrUser) {
  * Clears the active session
  */
 export async function logout() {
-  await simulateLatency(150, 300);
   memorySession = null;
   if (typeof window !== "undefined") {
     localStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem(SESSION_KEY);
-    document.cookie = "dmi_session=; path=/; max-age=0; SameSite=Lax";
+    try {
+      const { pushService } = await import("@/lib/services/pushService.js");
+      await Promise.race([
+        pushService.unsubscribe(),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    } catch {}
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {}
+    window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: null }));
   }
   return successResponse({ loggedOut: true });
 }
@@ -188,6 +254,7 @@ export const authService = {
   registerStudent,
   changePassword,
   getCurrentSession,
+  restoreSessionFromServer,
   setSessionForTesting,
   logout,
   switchRoleInstantly,

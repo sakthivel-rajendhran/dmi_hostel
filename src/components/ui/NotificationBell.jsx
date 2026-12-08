@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, Check } from "lucide-react";
@@ -17,9 +17,74 @@ import {
   getSafeNotificationContent,
 } from "@/lib/utils/notificationIcons.js";
 
+const ROLE_FALLBACK_ROUTES = {
+  student: "/student/notifications",
+  warden: "/warden/dashboard",
+  staff: "/staff/dashboard",
+  hod: "/hod/dashboard",
+  correspondent: "/correspondent/overview",
+};
+
+/**
+ * Resolves a role-safe destination path for a notification item so non-student
+ * portals never route to unauthorized `/student/*` pages.
+ */
+function resolveNotificationHref(notif, rawRole) {
+  const role = String(rawRole || "").toLowerCase();
+  const type = String(notif?.type || "").toLowerCase();
+  const passId = notif?.passId ? encodeURIComponent(String(notif.passId)) : "";
+
+  if (type.startsWith("complaint")) {
+    if (role === "warden") {
+      return passId ? `/warden/complaints?id=${passId}` : "/warden/complaints";
+    }
+    if (role === "student") {
+      return passId ? `/student/complaints?id=${passId}` : "/student/complaints";
+    }
+    return ROLE_FALLBACK_ROUTES[role] || null;
+  }
+
+  if (type.includes("registration") || type.includes("allocation")) {
+    if (role === "warden") return "/warden/student-allocation";
+    if (role === "student") return "/student/profile";
+    return ROLE_FALLBACK_ROUTES[role] || null;
+  }
+
+  if (type.includes("letter")) {
+    if (role === "correspondent") return "/correspondent/letters";
+    if (role === "student") return "/student/letters";
+    return ROLE_FALLBACK_ROUTES[role] || null;
+  }
+
+  if (type.includes("announcement")) {
+    if (role === "warden") return "/warden/announcements";
+    if (role === "student") return "/student/notifications";
+    return ROLE_FALLBACK_ROUTES[role] || null;
+  }
+
+  if (type.startsWith("gate_") || type.includes("security")) {
+    if (role === "student") return passId ? `/student/passes/${passId}` : "/student/passes";
+    if (role === "warden") return "/warden/security-log";
+    if (role === "correspondent") return "/correspondent/security-log";
+    return ROLE_FALLBACK_ROUTES[role] || null;
+  }
+
+  if (type.startsWith("pass_") || type.includes("emergency") || passId) {
+    if (role === "student") return passId ? `/student/passes/${passId}` : "/student/passes";
+    if (role === "staff") return "/staff/requests";
+    if (role === "hod") return "/hod/requests";
+    if (role === "warden") return "/warden/approvals";
+    if (role === "correspondent") return "/correspondent/overview";
+    return null;
+  }
+
+  return ROLE_FALLBACK_ROUTES[role] || null;
+}
+
 export function NotificationBell({ className = "" }) {
   const router = useRouter();
   const { user } = useAuth();
+  const navigatingRef = useRef(false);
   const studentId = user?.studentId || user?.id || "";
 
   // Scope to student if authenticated as a student
@@ -37,21 +102,23 @@ export function NotificationBell({ className = "" }) {
       (arg2 && typeof arg2 === "object" && arg2.id ? arg2 : null) ||
       (arg1 && typeof arg1 === "object" && arg1.id ? arg1 : null);
 
-    if (!notif) return;
+    if (!notif || navigatingRef.current) return;
 
     if (!notif.read && notif.id) {
       markSingle.mutate(notif.id);
     }
-    if (notif.type?.startsWith("complaint_") && notif.passId) {
-      if (user?.role === "warden") {
-        router.push(`/warden/complaints?id=${notif.passId}`);
-      } else if (user?.role === "student") {
-        router.push(`/student/complaints?id=${notif.passId}`);
-      }
-    } else if (notif.passId) {
-      router.push(`/student/passes/${notif.passId}`);
-    } else if (user?.role === "student") {
-      router.push("/student/notifications");
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("dmi_close_all_dropdowns"));
+    }
+
+    const targetHref = resolveNotificationHref(notif, user?.role);
+    if (targetHref) {
+      navigatingRef.current = true;
+      router.push(targetHref);
+      setTimeout(() => {
+        navigatingRef.current = false;
+      }, 400);
     }
   };
 
@@ -171,6 +238,11 @@ export function NotificationBell({ className = "" }) {
                     <div className="p-2.5 border-t border-slate-100 dark:border-white/10 text-center">
                       <Link
                         href="/student/notifications"
+                        onClick={() => {
+                          if (typeof window !== "undefined") {
+                            window.dispatchEvent(new CustomEvent("dmi_close_all_dropdowns"));
+                          }
+                        }}
                         className="text-xs font-bold text-primary-blue dark:text-indigo-400 hover:underline"
                       >
                         View all notifications

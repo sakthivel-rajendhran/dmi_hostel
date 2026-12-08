@@ -39,14 +39,13 @@ const ALLOWED_IMAGE_MIMES = {
 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-let ensureTablesPromise = null;
-
 /**
- * Ensures complaint tables exist outside any active transaction.
+ * Ensures complaint tables exist outside any active transaction (once per process).
  */
 export async function ensureComplaintTables() {
-  if (!ensureTablesPromise) {
-    ensureTablesPromise = (async () => {
+  if (globalThis.__dmiComplaintTablesEnsured) return;
+  if (!globalThis.__dmiComplaintTablesPromise) {
+    globalThis.__dmiComplaintTablesPromise = (async () => {
       await query(`
         CREATE TABLE IF NOT EXISTS hostel_complaints (
           id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -116,12 +115,13 @@ export async function ensureComplaintTables() {
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      globalThis.__dmiComplaintTablesEnsured = true;
     })().catch((err) => {
-      ensureTablesPromise = null;
+      globalThis.__dmiComplaintTablesPromise = null;
       throw err;
     });
   }
-  return ensureTablesPromise;
+  return globalThis.__dmiComplaintTablesPromise;
 }
 
 /**

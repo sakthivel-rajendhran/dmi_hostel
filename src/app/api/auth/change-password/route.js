@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import {
+  revokeAllUserSessions,
+  createUserSession,
+  applySessionCookies,
+} from "@/lib/auth/session.js";
 
 /**
  * POST /api/auth/change-password
@@ -103,7 +108,16 @@ export async function POST(request) {
       [cleanNew, user.id]
     );
 
-    return NextResponse.json({
+    // 6. Revoke all existing sessions for security and issue a fresh session
+    await revokeAllUserSessions(user.id);
+    const freshSession = await createUserSession(request, {
+      id: user.id,
+      studentId: user.id,
+      role: user.role,
+      accountStatus: user.account_status,
+    });
+
+    const response = NextResponse.json({
       ok: true,
       message: "Password updated successfully. You can now access your dashboard.",
       user: {
@@ -112,6 +126,8 @@ export async function POST(request) {
         mustChangePassword: false,
       },
     });
+    applySessionCookies(response, request, freshSession, true);
+    return response;
   } catch (err) {
     console.error("Change Password API Error:", err);
     return NextResponse.json(

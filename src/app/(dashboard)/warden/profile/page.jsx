@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Pencil, Check, X, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth.js";
 import { Avatar } from "@/components/ui/Avatar.jsx";
+import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
 
 const SESSION_KEY = "dmi_auth_session_v2";
 const NAME_MIN_LENGTH = 2;
@@ -294,6 +295,8 @@ export default function WardenProfilePage() {
           </div>
         )}
       </div>
+
+      <PushNotificationCard compact />
     </div>
   );
 }

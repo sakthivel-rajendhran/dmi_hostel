@@ -20,6 +20,11 @@ import {
   getActiveFallbackPolicy,
   evaluateWardenFallbackEligibility,
 } from "@/lib/server/fallbackPolicy.js";
+import {
+  STAFF_APPROVAL_SETTING_KEY,
+  HOD_APPROVAL_SETTING_KEY,
+  getApprovalControlStatus,
+} from "@/lib/server/approvalControls.js";
 
 export async function POST(request, context) {
   try {
@@ -56,6 +61,32 @@ export async function POST(request, context) {
     const effectiveRole = String(sessionUser.role || "").toLowerCase();
     const effectiveUserId = String(sessionUser.id).trim();
     const effectiveName = sessionUser.name || actorName;
+
+    if (effectiveRole === "staff") {
+      const staffApprovalEnabled = await getApprovalControlStatus(STAFF_APPROVAL_SETTING_KEY);
+      if (!staffApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "STAFF_APPROVAL_DISABLED",
+            message: "Staff Approval Status is currently turned OFF. New recommendations cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+    } else if (effectiveRole === "hod") {
+      const hodApprovalEnabled = await getApprovalControlStatus(HOD_APPROVAL_SETTING_KEY);
+      if (!hodApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "HOD_APPROVAL_DISABLED",
+            message: "HOD Approval Status is currently turned OFF. New approval decisions cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     // 1. Fetch outpass + student hostel info from MySQL
     const passRows = await query(
@@ -105,6 +136,18 @@ export async function POST(request, context) {
 
     // 3. STAFF ACTION
     if (effectiveRole === "staff") {
+      const staffApprovalEnabled = await getApprovalControlStatus(STAFF_APPROVAL_SETTING_KEY);
+      if (!staffApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "STAFF_APPROVAL_DISABLED",
+            message: "Staff Approval Status is currently turned OFF. New recommendations cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (!isHome) {
         return NextResponse.json(
           { ok: false, code: "INVALID_ACTION", message: "Staff recommendation is only applicable for Home Outpasses." },
@@ -141,7 +184,7 @@ export async function POST(request, context) {
 
       const staffNote = remarks || "Recommended by Staff / Class In-charge";
 
-      await query(
+      const staffUpdateResult = await query(
         `UPDATE outpasses
          SET overall_status = 'PENDING_HOD',
              staff_approval_status = 'APPROVED',
@@ -149,9 +192,16 @@ export async function POST(request, context) {
              staff_approved_at = NOW(),
              staff_remarks = ?,
              updated_at = NOW()
-         WHERE id = ?`,
+         WHERE id = ? AND status IN ('pending', 'recommended') AND COALESCE(staff_approval_status, 'PENDING') = 'PENDING'`,
         [effectiveName, staffNote, currentPass.id]
       );
+
+      if (!staffUpdateResult?.affectedRows) {
+        return NextResponse.json(
+          { ok: false, code: "ALREADY_REVIEWED", message: "This pass has already been reviewed." },
+          { status: 409 }
+        );
+      }
 
       await query(
         `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
@@ -198,6 +248,14 @@ export async function POST(request, context) {
           passId: currentPass.id,
           eventKey: `STAFF_RECOMMEND:${currentPass.id}:HOD`,
         });
+        await sendPushToUser(currentPass.assigned_hod_user_id, {
+          title: "Home Pass Recommended by Staff",
+          body: `${currentPass.student_name} (${currentPass.department} - Year ${currentPass.year}) is awaiting HOD decision.`,
+          type: "pass_recommended",
+          passId: currentPass.id,
+          url: "/hod/requests",
+          eventKey: `STAFF_RECOMMEND:${currentPass.id}:HOD`,
+        }).catch(() => {});
       }
 
       return NextResponse.json({
@@ -209,6 +267,18 @@ export async function POST(request, context) {
 
     // 4. HOD ACTION (Final approval decision — works even when Staff is still Pending)
     if (effectiveRole === "hod") {
+      const hodApprovalEnabled = await getApprovalControlStatus(HOD_APPROVAL_SETTING_KEY);
+      if (!hodApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "HOD_APPROVAL_DISABLED",
+            message: "HOD Approval Status is currently turned OFF. New approval decisions cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (!isHome) {
         return NextResponse.json(
           { ok: false, code: "INVALID_ACTION", message: "HOD approval is only applicable for Home Outpasses." },

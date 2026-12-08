@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock.js";
 import {
   Home,
   PlusCircle,
@@ -32,6 +33,7 @@ import { NotificationBell } from "@/components/ui/NotificationBell.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
 import { AccountMenuDropdown } from "./AccountMenuDropdown.jsx";
 import { PageTransition } from "./PageTransition.jsx";
+import { PortalFooter } from "./PortalFooter.jsx";
 import { cn } from "@/lib/utils/cn.js";
 
 const STUDENT_NAV_ITEMS = [
@@ -85,6 +87,17 @@ export function StudentShell({ children }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  const mobileDrawerRef = useRef(null);
+
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    if (isMobileOpen) {
+      setIsMobileOpen(false);
+    }
+  }
+
+  useBodyScrollLock(isMobileOpen, mobileDrawerRef, () => setIsMobileOpen(false));
 
   // Read sidebar collapsed preference
   useEffect(() => {
@@ -261,11 +274,14 @@ export function StudentShell({ children }) {
       {isMobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity touch-none"
             onClick={() => setIsMobileOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto animate-scale-in border-r border-slate-200 dark:border-slate-800">
+          <div
+            ref={mobileDrawerRef}
+            className="relative w-[300px] max-w-[85vw] h-full z-10 bg-white dark:bg-slate-900 shadow-2xl flex flex-col justify-between overflow-y-auto overscroll-contain animate-scale-in border-r border-slate-200 dark:border-slate-800"
+          >
             <div>
               {/* Drawer Brand Header with Close Button */}
               <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-slate-800/80">
@@ -398,9 +414,12 @@ export function StudentShell({ children }) {
         </header>
 
         {/* 4. MAIN PAGE CONTENT: Single Document Window Scroll */}
-        <main className="flex-1 min-w-0 w-full px-3.5 sm:px-6 py-4 sm:py-6 pb-[calc(var(--tabbar-h)+2rem+env(safe-area-inset-bottom,0px))] md:pb-8">
-          <div className="w-full max-w-6xl mx-auto">
+        <main className="flex-1 flex flex-col min-w-0 w-full px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(var(--tabbar-h)+1rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+          <div className="w-full max-w-6xl mx-auto flex-1">
             <PageTransition>{children}</PageTransition>
+          </div>
+          <div className="w-full max-w-6xl mx-auto">
+            <PortalFooter />
           </div>
         </main>
 

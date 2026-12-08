@@ -1,7 +1,22 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
 
 export const dynamic = "force-dynamic";
+
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
 
 /**
  * GET /api/gate/history
@@ -9,17 +24,31 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const role = String(session.role).toLowerCase();
     const { searchParams } = new URL(request.url);
-    const studentId = searchParams.get("studentId");
+    let studentId = searchParams.get("studentId");
     const passId = searchParams.get("passId") || searchParams.get("pass_id");
     const gateId = searchParams.get("gateId");
     const action = searchParams.get("action");
-    const limit = Math.min(parseInt(searchParams.get("limit") || "50", 10), 200);
+    const parsedLimit = parseInt(searchParams.get("limit") || "50", 10);
+    const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50, 200);
+
+    if (role === "student") {
+      studentId = String(session.studentId || session.id).trim();
+    }
 
     let sql = `
-      SELECT sl.id, sl.pass_id, sl.student_id, sl.action, sl.gate_id, sl.timestamp, 
-             sl.verified_by, sl.is_late, sl.late_minutes, sl.notes, sl.scan_type, 
-             sl.verification_status, sl.qr_token_reference, sl.created_at,
+      SELECT sl.id, sl.pass_id, sl.student_id, sl.action, sl.gate_id, sl.timestamp,
+             sl.verified_by, sl.is_late, sl.late_minutes, sl.notes, sl.scan_type,
+             sl.verification_status, sl.created_at,
              s.name as student_name, s.reg_no, s.department, s.room_number,
              o.pass_number, o.destination, o.reason, o.status as pass_status,
              o.expected_return_time, o.actual_exit_time, o.actual_return_time
@@ -29,6 +58,19 @@ export async function GET(request) {
       WHERE 1=1
     `;
     const params = [];
+
+    if (role === "warden") {
+      const wRows = await query(
+        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+        [String(session.id).trim()]
+      );
+      const scope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+      if (scope === "BOYS") {
+        sql += ` AND (UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))`;
+      } else if (scope === "GIRLS") {
+        sql += ` AND (UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))`;
+      }
+    }
 
     if (studentId) {
       sql += ` AND (sl.student_id = ? OR s.id = ? OR s.student_id = ?)`;
@@ -50,8 +92,7 @@ export async function GET(request) {
       params.push(action.toUpperCase());
     }
 
-    sql += ` ORDER BY sl.timestamp DESC LIMIT ?`;
-    params.push(limit);
+    sql += ` ORDER BY sl.timestamp DESC LIMIT ${limit}`;
 
     const logs = await query(sql, params);
 

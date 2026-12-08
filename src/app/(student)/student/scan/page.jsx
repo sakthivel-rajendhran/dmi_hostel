@@ -625,7 +625,7 @@ export default function StudentGateScanPage() {
   };
 
   return (
-    <div className="space-y-4 max-w-[560px] mx-auto pb-[calc(var(--tabbar-h)+1.5rem)] lg:pb-8">
+    <div className="space-y-4 max-w-[560px] mx-auto">
       {/* Top Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

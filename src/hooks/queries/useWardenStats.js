@@ -11,6 +11,9 @@ export function useWardenStats() {
       const json = await res.json();
       return json.data || {};
     },
-    refetchInterval: 15000,
+    staleTime: 15000,
+    refetchOnWindowFocus: false,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   });
 }

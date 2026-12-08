@@ -1,5 +1,20 @@
 import { query } from "@/lib/db/mysql.js";
 import { NextResponse } from "next/server";
+import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
+
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
 
 /**
  * GET /api/students
@@ -8,6 +23,22 @@ import { NextResponse } from "next/server";
  */
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json(
+        { ok: false, message: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
+    if (!["warden", "staff", "hod", "correspondent", "admin"].includes(sessionRole)) {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Insufficient permissions to view student directory." },
+        { status: 403 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || "accepted";
     const dept = searchParams.get("department") || searchParams.get("dept") || "all";
@@ -20,6 +51,23 @@ export async function GET(request) {
       "COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'",
     ];
     const params = [];
+
+    if (sessionRole === "warden") {
+      const wRows = await query(
+        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+        [String(session.id).trim()]
+      );
+      const scope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+      if (scope === "BOYS") {
+        whereClauses.push(
+          "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
+        );
+      } else if (scope === "GIRLS") {
+        whereClauses.push(
+          "(UPPER(COALESCE(s.hostel_type, '')) IN ('GIRLS', 'GIRLS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('female', 'f', 'girl', 'girls')))"
+        );
+      }
+    }
 
     if (status !== "all") {
       if (status === "accepted" || status === "approved") {

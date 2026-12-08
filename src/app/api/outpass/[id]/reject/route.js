@@ -17,6 +17,11 @@ import {
   getActiveFallbackPolicy,
   evaluateWardenFallbackEligibility,
 } from "@/lib/server/fallbackPolicy.js";
+import {
+  STAFF_APPROVAL_SETTING_KEY,
+  HOD_APPROVAL_SETTING_KEY,
+  getApprovalControlStatus,
+} from "@/lib/server/approvalControls.js";
 
 export async function POST(request, context) {
   try {
@@ -54,6 +59,32 @@ export async function POST(request, context) {
     const effectiveRole = String(sessionUser.role || "").toLowerCase();
     const effectiveUserId = String(sessionUser.id).trim();
     const effectiveName = sessionUser.name || actorName;
+
+    if (effectiveRole === "staff") {
+      const staffApprovalEnabled = await getApprovalControlStatus(STAFF_APPROVAL_SETTING_KEY);
+      if (!staffApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "STAFF_APPROVAL_DISABLED",
+            message: "Staff Approval Status is currently turned OFF. New recommendations cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+    } else if (effectiveRole === "hod") {
+      const hodApprovalEnabled = await getApprovalControlStatus(HOD_APPROVAL_SETTING_KEY);
+      if (!hodApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "HOD_APPROVAL_DISABLED",
+            message: "HOD Approval Status is currently turned OFF. New rejection decisions cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     // MANDATORY REMARKS ENFORCEMENT
     if (!remarks) {
@@ -115,6 +146,18 @@ export async function POST(request, context) {
 
     // 3. STAFF REJECTION
     if (effectiveRole === "staff") {
+      const staffApprovalEnabled = await getApprovalControlStatus(STAFF_APPROVAL_SETTING_KEY);
+      if (!staffApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "STAFF_APPROVAL_DISABLED",
+            message: "Staff Approval Status is currently turned OFF. New recommendations cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (!isHome) {
         return NextResponse.json(
           { ok: false, code: "INVALID_ACTION", message: "Staff rejection is only applicable for Home Outpasses." },
@@ -199,6 +242,14 @@ export async function POST(request, context) {
           passId: currentPass.id,
           eventKey: `STAFF_NOT_REC:${currentPass.id}:HOD`,
         });
+        await sendPushToUser(currentPass.assigned_hod_user_id, {
+          title: `Home Pass Not Recommended: ${currentPass.student_name}`,
+          body: `${currentPass.department} Year ${currentPass.year} · Awaiting HOD decision.`,
+          type: "pass_rejected",
+          passId: currentPass.id,
+          url: "/hod/requests",
+          eventKey: `STAFF_NOT_REC:${currentPass.id}:HOD`,
+        }).catch(() => {});
       }
 
       await sendPushToUser(currentPass.student_id, {
@@ -218,6 +269,18 @@ export async function POST(request, context) {
 
     // 4. HOD REJECTION
     if (effectiveRole === "hod") {
+      const hodApprovalEnabled = await getApprovalControlStatus(HOD_APPROVAL_SETTING_KEY);
+      if (!hodApprovalEnabled) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "HOD_APPROVAL_DISABLED",
+            message: "HOD Approval Status is currently turned OFF. New rejection decisions cannot be submitted.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (!isHome) {
         return NextResponse.json(
           { ok: false, code: "INVALID_ACTION", message: "HOD rejection is only applicable for Home Outpasses." },

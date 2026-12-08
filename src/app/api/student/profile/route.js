@@ -57,14 +57,38 @@ function formatStudentProfile(s) {
   return data;
 }
 
+function readSession(request) {
+  const raw = request.cookies.get("dmi_session")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
+
 /**
  * GET /api/student/profile?studentId=...
  * Fetch student profile directly from MySQL
  */
 export async function GET(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json({ ok: false, error: "Authentication required" }, { status: 401 });
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
     const { searchParams } = new URL(request.url);
-    const studentId = searchParams.get("studentId") || request.headers.get("x-student-id");
+    const requestedId = searchParams.get("studentId") || request.headers.get("x-student-id");
+    const studentId =
+      sessionRole === "student"
+        ? String(session.studentId || session.id).trim()
+        : requestedId;
 
     if (!studentId) {
       return NextResponse.json({ ok: false, error: "Student ID required" }, { status: 400 });
@@ -138,8 +162,24 @@ export async function GET(request) {
  */
 export async function PUT(request) {
   try {
+    const session = readSession(request);
+    if (!session?.id || !session?.role) {
+      return NextResponse.json({ ok: false, message: "Authentication required" }, { status: 401 });
+    }
+
+    const sessionRole = String(session.role).toLowerCase();
+    if (!["student", "warden", "correspondent", "admin"].includes(sessionRole)) {
+      return NextResponse.json(
+        { ok: false, message: "Forbidden: Insufficient permissions to update student profile." },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
-    const studentId = body.studentId || body.id || request.headers.get("x-student-id");
+    const studentId =
+      sessionRole === "student"
+        ? String(session.studentId || session.id).trim()
+        : (body.studentId || body.id || request.headers.get("x-student-id"));
 
     if (!studentId) {
       return NextResponse.json({ ok: false, message: "Student ID required" }, { status: 400 });

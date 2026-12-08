@@ -581,7 +581,7 @@ export default function StudentApplyPage() {
   }
 
   return (
-    <div className="space-y-4 pb-[calc(var(--tabbar-h)+5rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+    <div className="space-y-4">
       {/* Top Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

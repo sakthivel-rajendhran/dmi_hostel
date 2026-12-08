@@ -171,6 +171,8 @@ export async function GET(request) {
 
     const whereSQL = whereClauses.length ? "WHERE " + whereClauses.join(" AND ") : "";
 
+    const includeGateJoin = ["warden", "admin", "correspondent"].includes(effectiveRole);
+
     const sql = `
       SELECT
         o.*,
@@ -190,13 +192,15 @@ export async function GET(request) {
         s.mother_phone,
         s.photo_url AS student_photo,
         IF(sp_idx.has_photo IS NOT NULL, 1, 0) AS has_photo_blob,
-        sl_latest.gate_id AS last_gate_id
+        ${includeGateJoin ? "sl_latest.gate_id" : "NULL"} AS last_gate_id
       FROM outpasses o
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
       LEFT JOIN (
         SELECT DISTINCT student_id, 1 AS has_photo FROM student_photos
       ) sp_idx ON sp_idx.student_id = o.student_id OR sp_idx.student_id = s.student_id
-      LEFT JOIN (
+      ${
+        includeGateJoin
+          ? `LEFT JOIN (
         SELECT sl1.pass_id, sl1.gate_id
         FROM security_logs sl1
         INNER JOIN (
@@ -204,14 +208,19 @@ export async function GET(request) {
           FROM security_logs
           GROUP BY pass_id
         ) slm ON slm.pass_id = sl1.pass_id AND slm.max_ts = sl1.timestamp
-      ) sl_latest ON sl_latest.pass_id = o.id
+      ) sl_latest ON sl_latest.pass_id = o.id`
+          : ""
+      }
       ${whereSQL}
       ORDER BY o.emergency DESC, o.created_at DESC
-      ${usePagination ? "LIMIT ? OFFSET ?" : ""}
+      ${usePagination ? "LIMIT ? OFFSET ?" : "LIMIT 300"}
     `;
 
     const queryParams = usePagination ? [...params, safeLimit, safeOffset] : params;
-    const rows = await query(sql, queryParams);
+    const [rows, fallbackPolicy] = await Promise.all([
+      query(sql, queryParams),
+      getActiveFallbackPolicy(),
+    ]);
 
     const data = rows.map((r) => {
       const isHome = (r.type || "").toLowerCase().includes("home");
@@ -349,7 +358,6 @@ export async function GET(request) {
       };
     });
 
-    const fallbackPolicy = await getActiveFallbackPolicy();
     return NextResponse.json({
       ok: true,
       data,

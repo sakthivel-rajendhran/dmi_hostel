@@ -226,7 +226,22 @@ export function validatePolicyEntry(key, rawValue) {
   return { valid: false, message: `Unsupported policy type for ${key}` };
 }
 
-export async function getHostelPolicies() {
+const POLICY_CACHE_TTL_MS = 15000;
+
+export function invalidateHostelPoliciesCache() {
+  globalThis.__dmiHostelPolicyCache = null;
+  globalThis.__dmiHostelPolicyCacheAt = 0;
+}
+
+export async function getHostelPolicies({ forceRefresh = false } = {}) {
+  if (
+    !forceRefresh &&
+    globalThis.__dmiHostelPolicyCache &&
+    Date.now() - (globalThis.__dmiHostelPolicyCacheAt || 0) < POLICY_CACHE_TTL_MS
+  ) {
+    return globalThis.__dmiHostelPolicyCache;
+  }
+
   await ensureSystemSettingsTable();
   const rows = await query(
     `SELECT setting_key, setting_value, updated_by, updated_at
@@ -248,5 +263,7 @@ export async function getHostelPolicies() {
     policies[key] = parsePolicyValue(def, row?.setting_value);
   }
 
-  return { policies, lastUpdated: latestUpdate };
+  globalThis.__dmiHostelPolicyCache = { policies, lastUpdated: latestUpdate };
+  globalThis.__dmiHostelPolicyCacheAt = Date.now();
+  return globalThis.__dmiHostelPolicyCache;
 }
