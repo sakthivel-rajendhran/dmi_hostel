@@ -289,9 +289,6 @@ export default function StudentGateScanPage() {
 
   // Option B Step 1: Process decoded QR from camera -> Stop camera immediately & validate scan intent
   const handleScanSuccessRef = useRef(null);
-  useEffect(() => {
-    handleScanSuccessRef.current = handleScanSuccess;
-  });
   const handleScanSuccess = async (qrText) => {
     if (scanLockRef.current || isProcessing) return;
 
@@ -349,6 +346,10 @@ export default function StudentGateScanPage() {
       scanLockRef.current = false;
     }
   };
+
+  useEffect(() => {
+    handleScanSuccessRef.current = handleScanSuccess;
+  });
 
   // Option B Step 2: Student confirms OUT or IN movement
   const handleConfirmMovement = async (actionToExecute) => {

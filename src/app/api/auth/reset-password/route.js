@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { hashPassword } from "@/lib/auth/password.js";
+import { revokeAllUserSessions } from "@/lib/auth/session.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 
 /**
@@ -73,15 +75,19 @@ export async function POST(request) {
       );
     }
 
-    // 2. Update user password in MySQL and clear must_change_password
+    const hashedNew = await hashPassword(cleanNew);
+
+    // 2. Update scrypt-hashed password in MySQL and clear must_change_password
     await query(
       `UPDATE users
        SET password = ?,
            must_change_password = 0,
            updated_at = NOW()
        WHERE id = ?`,
-      [cleanNew, resetRecord.user_id]
+      [hashedNew, resetRecord.user_id]
     );
+
+    await revokeAllUserSessions(resetRecord.user_id);
 
     // 3. Invalidate reset token
     await query(

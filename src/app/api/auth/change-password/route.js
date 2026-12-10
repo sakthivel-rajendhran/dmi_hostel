@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { hashPassword, verifyPassword } from "@/lib/auth/password.js";
 import {
   revokeAllUserSessions,
   createUserSession,
@@ -89,8 +90,8 @@ export async function POST(request) {
       );
     }
 
-    // 4. Verify Current Password
-    const isCurrentMatch = cleanCurrent === user.password || cleanCurrent === defaultPass;
+    // 4. Verify Current Password strictly against scrypt hash
+    const isCurrentMatch = await verifyPassword(cleanCurrent, user.password);
     if (!isCurrentMatch) {
       return NextResponse.json(
         { ok: false, code: "INCORRECT_CURRENT_PASSWORD", message: "Current temporary password is incorrect." },
@@ -98,14 +99,16 @@ export async function POST(request) {
       );
     }
 
-    // 5. Update password in MySQL users table
+    const hashedNew = await hashPassword(cleanNew);
+
+    // 5. Update scrypt-hashed password in MySQL users table
     await query(
       `UPDATE users
        SET password = ?,
            must_change_password = 0,
            updated_at = NOW()
        WHERE id = ?`,
-      [cleanNew, user.id]
+      [hashedNew, user.id]
     );
 
     // 6. Revoke all existing sessions for security and issue a fresh session

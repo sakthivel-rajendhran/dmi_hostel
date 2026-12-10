@@ -109,35 +109,6 @@ export function HeroSection() {
           })}
         </div>
       </motion.div>
-
-      {/* Bottom Quote with Full-Width SVG Swoosh in normal flow */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, delay: 0.4 }}
-        className="mt-auto pt-2 pb-1"
-      >
-        <div className="relative inline-block text-shadow-hero">
-          <p className="font-caveat text-xl sm:text-2xl text-white/95 italic tracking-wide font-bold whitespace-nowrap">
-            &ldquo;DMI – Learn, Grow, Belong&rdquo;
-          </p>
-          <svg
-            viewBox="0 0 100 12"
-            preserveAspectRatio="none"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            className="absolute left-0 -bottom-2 w-full h-3 text-[#FFC83D] pointer-events-none drop-shadow-md"
-            aria-hidden="true"
-          >
-            <path
-              d="M1 9C30 2 70 2 99 9"
-              stroke="#FFC83D"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </div>
-      </motion.div>
     </div>
   );
 }

@@ -2,9 +2,22 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { getMovementStatus } from "@/lib/utils/movementStatus.js";
 import { resolveParentContact } from "@/lib/utils/contactResolution.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
+import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
+import { canWardenManageHostel, normalizeHostelScope, resolveStudentHostel } from "@/lib/auth/wardenSession.js";
 
 export async function GET(request, context) {
   try {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      );
+    }
+    const sessionUser = verification.session;
+    const callerRole = String(sessionUser.role || "").toLowerCase();
+
     const params = await context.params;
     const id = params?.id;
 
@@ -26,6 +39,8 @@ export async function GET(request, context) {
         s.father_phone,
         s.mother_name,
         s.mother_phone,
+        s.gender AS student_gender,
+        s.hostel_type AS student_hostel_type,
         s.photo_url AS student_photo
       FROM outpasses o
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
@@ -36,6 +51,46 @@ export async function GET(request, context) {
 
     if (rows && rows.length > 0) {
       const r = rows[0];
+      if (callerRole === "student") {
+        const authStudentId = String(sessionUser.studentId || sessionUser.id || "").toLowerCase();
+        if (String(r.student_id || "").toLowerCase() !== authStudentId) {
+          return NextResponse.json(
+            { ok: false, code: "FORBIDDEN", message: "Access denied: You can only view your own outpass." },
+            { status: 403 }
+          );
+        }
+      } else if (callerRole === "warden") {
+        const wRows = await query(
+          `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+          [String(sessionUser.id).trim()]
+        );
+        const wardenScope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+        const studentHostel = resolveStudentHostel({
+          hostel_type: r.student_hostel_type,
+          gender: r.student_gender,
+        });
+        if (!canWardenManageHostel(wardenScope, studentHostel)) {
+          return NextResponse.json(
+            { ok: false, code: "FORBIDDEN", message: "Access denied: Outpass belongs to another hostel." },
+            { status: 403 }
+          );
+        }
+      } else if (callerRole === "staff" || callerRole === "hod") {
+        const userId = String(sessionUser.id || "").trim();
+        const isFirstYear = Number(r.year) === 1;
+        if (userId === "FY_STAFF" || userId === "FY_HOD") {
+          if (!isFirstYear) {
+            return NextResponse.json({ ok: false, code: "FORBIDDEN", message: "Access denied." }, { status: 403 });
+          }
+        } else if (userId.endsWith("_STAFF") || userId.endsWith("_HOD")) {
+          const deptCode = normalizeDepartment(userId.replace(/_(STAFF|HOD)$/, ""));
+          if (isFirstYear || normalizeDepartment(r.department) !== deptCode) {
+            return NextResponse.json({ ok: false, code: "FORBIDDEN", message: "Access denied." }, { status: 403 });
+          }
+        }
+      } else if (!["correspondent", "admin"].includes(callerRole)) {
+        return NextResponse.json({ ok: false, code: "FORBIDDEN", message: "Access denied." }, { status: 403 });
+      }
       const isHome = (r.type || "").toLowerCase().includes("home");
 
       // Retrieve dynamic timeline directly from MySQL pass_timeline table
@@ -228,17 +283,18 @@ export async function PATCH(request, context) {
     const currentPass = passRows[0];
     const currentStatus = (currentPass.status || "").toLowerCase();
 
-    // Check server session cookie
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
+    // Verify server session cookie (HMAC + MySQL user_sessions)
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      );
     }
+    const sessionUser = verification.session;
 
-    const callerRole = sessionUser?.role || body.role || "student";
-    const authStudentId = sessionUser?.studentId || sessionUser?.id || body.studentId || body.student_id;
+    const callerRole = String(sessionUser.role || "").toLowerCase();
+    const authStudentId = sessionUser.studentId || sessionUser.id;
 
     // Student cancelling a pending outpass
     const isCancelAction = body.action === "cancel" || body.status === "cancelled";
@@ -379,17 +435,16 @@ export async function DELETE(request, context) {
   try {
     const params = await context.params;
     const id = params?.id;
-    const body = await request.json().catch(() => ({}));
-    const studentId = body.studentId || body.student_id;
 
-    // Check server session cookie
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
+    // Verify server session cookie (HMAC + MySQL user_sessions)
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      );
     }
+    const sessionUser = verification.session;
 
     // Check pass in MySQL
     const passRows = await query(
@@ -403,8 +458,8 @@ export async function DELETE(request, context) {
 
     const currentPass = passRows[0];
     const currentStatus = (currentPass.status || "").toLowerCase();
-    const callerRole = sessionUser?.role || body.role || "student";
-    const authStudentId = sessionUser?.studentId || sessionUser?.id || studentId;
+    const callerRole = String(sessionUser.role || "").toLowerCase();
+    const authStudentId = sessionUser.studentId || sessionUser.id;
 
     // Security Verification: Student ownership
     if (callerRole === "student") {

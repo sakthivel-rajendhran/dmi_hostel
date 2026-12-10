@@ -7,23 +7,19 @@ import {
   getActiveFallbackPolicy,
 } from "@/lib/server/fallbackPolicy.js";
 import { invalidateHostelPoliciesCache } from "@/lib/server/hostelPolicy.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 const ALLOWED_POLICY_VIEW_ROLES = new Set(["warden", "correspondent", "admin", "hod", "staff"]);
 const ALLOWED_POLICY_EDIT_ROLES = new Set(["warden", "correspondent", "admin"]);
 
-function readSession(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+async function readSession(request) {
+  const verification = await verifyServerSession(request);
+  return verification.ok ? verification.session : null;
 }
 
 export async function GET(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id || !ALLOWED_POLICY_VIEW_ROLES.has(String(session.role || "").toLowerCase())) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },
@@ -51,7 +47,7 @@ export async function GET(request) {
 
 export async function PUT(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },

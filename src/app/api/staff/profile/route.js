@@ -1,19 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
-
-function readSession(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    try {
-      return JSON.parse(decodeURIComponent(raw));
-    } catch {
-      return null;
-    }
-  }
-}
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 /**
  * GET /api/staff/profile?userId=...
@@ -21,13 +8,14 @@ function readSession(request) {
  */
 export async function GET(request) {
   try {
-    const session = readSession(request);
-    if (!session?.id || !session?.role) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, message: "Authentication required." },
-        { status: 401 }
+        { ok: false, message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
+    const session = verification.session;
 
     const sessionRole = String(session.role).toLowerCase();
     if (sessionRole === "student") {
@@ -126,13 +114,14 @@ export async function GET(request) {
  */
 export async function PUT(request) {
   try {
-    const session = readSession(request);
-    if (!session?.id || !session?.role) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, message: "Authentication required." },
-        { status: 401 }
+        { ok: false, message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
+    const session = verification.session;
 
     const sessionRole = String(session.role).toLowerCase();
     if (sessionRole === "student") {

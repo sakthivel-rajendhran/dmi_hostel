@@ -16,7 +16,7 @@ import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
   ensureComplaintTables,
-  parseSessionCookie,
+  getVerifiedSession,
   getAuthenticatedStudent,
   saveComplaintImage,
   assignWardenForHostel,
@@ -27,7 +27,7 @@ import {
 export async function GET(request) {
   try {
     await ensureComplaintTables();
-    const session = parseSessionCookie(request);
+    const session = await getVerifiedSession(request);
     if (!session || !session.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },

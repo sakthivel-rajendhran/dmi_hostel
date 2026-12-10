@@ -85,8 +85,8 @@ export async function GET(request) {
        LEFT JOIN users w ON w.id = s.vacated_by
        ${whereSQL}
        ORDER BY s.vacated_at DESC, u.created_at DESC
-       ${usePagination ? "LIMIT ? OFFSET ?" : ""}`,
-      usePagination ? [...params, safeLimit, safeOffset] : params
+       ${usePagination ? `LIMIT ${Number(safeLimit)} OFFSET ${Number(safeOffset)}` : ""}`,
+      params
     );
 
     rows = (rows || []).map((r) => {

@@ -4,6 +4,7 @@ import { calculateProfileCompletion, parseAcademicYear } from "@/lib/utils/profi
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 import { resolveStudentHostel } from "@/lib/auth/wardenSession.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 /**
  * Helper to format student profile database record into API response format
@@ -57,18 +58,9 @@ function formatStudentProfile(s) {
   return data;
 }
 
-function readSession(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    try {
-      return JSON.parse(decodeURIComponent(raw));
-    } catch {
-      return null;
-    }
-  }
+async function readSession(request) {
+  const verification = await verifyServerSession(request);
+  return verification.ok ? verification.session : null;
 }
 
 /**
@@ -77,7 +69,7 @@ function readSession(request) {
  */
 export async function GET(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id || !session?.role) {
       return NextResponse.json({ ok: false, error: "Authentication required" }, { status: 401 });
     }
@@ -185,25 +177,30 @@ export async function PUT(request) {
       return NextResponse.json({ ok: false, message: "Student ID required" }, { status: 400 });
     }
 
-    // Role Guard: Wardens and correspondents have read-only access to student profiles
-    let callerRole = (request.headers.get("x-user-role") || body.callerRole || "").toLowerCase();
-    let sessionStudentId = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        const sessionUser = JSON.parse(sessionCookie);
-        if (sessionUser?.role) {
-          callerRole = sessionUser.role.toLowerCase();
-        }
-        if (callerRole === "student") {
-          sessionStudentId = String(sessionUser.studentId || sessionUser.id || "").trim();
-        }
-      } catch {}
+    // Role Guard: Verify authenticated session server-side (never trust client headers/body)
+    const sessionUser = await readSession(request);
+    if (!sessionUser?.id || !sessionUser?.role) {
+      return NextResponse.json(
+        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
+        { status: 401 }
+      );
     }
+
+    const callerRole = String(sessionUser.role).toLowerCase();
+    const sessionStudentId =
+      callerRole === "student"
+        ? String(sessionUser.studentId || sessionUser.id || "").trim()
+        : null;
 
     if (callerRole === "warden" || callerRole === "correspondent") {
       return NextResponse.json(
         { ok: false, code: "FORBIDDEN", message: "Wardens have read-only access to resident profiles." },
+        { status: 403 }
+      );
+    }
+    if (!["student", "staff", "hod", "admin"].includes(callerRole)) {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized role for profile updates." },
         { status: 403 }
       );
     }

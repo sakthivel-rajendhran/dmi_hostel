@@ -5,6 +5,7 @@ import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js
 import { resolveParentContact } from "@/lib/utils/contactResolution.js";
 import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
 import { getActiveFallbackPolicy } from "@/lib/server/fallbackPolicy.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export async function GET(request) {
   try {
@@ -15,21 +16,15 @@ export async function GET(request) {
     const includeAllTypes = searchParams.get("includeAllTypes") === "1";
     const search = (searchParams.get("search") || "").toLowerCase().trim();
 
-    // Check server session cookie (strictly required)
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
-    }
-
-    if (!sessionUser?.id || !sessionUser?.role) {
+    // Check server session cookie (HMAC + MySQL user_sessions verified)
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
-        { status: 401 }
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
+    const sessionUser = verification.session;
 
     const effectiveRole = String(sessionUser.role).toLowerCase();
     const effectiveUserId = String(sessionUser.id).trim();
@@ -191,13 +186,13 @@ export async function GET(request) {
         s.mother_name,
         s.mother_phone,
         s.photo_url AS student_photo,
-        IF(sp_idx.has_photo IS NOT NULL, 1, 0) AS has_photo_blob,
+        EXISTS(
+          SELECT 1 FROM student_photos sp_idx
+          WHERE sp_idx.student_id = o.student_id OR sp_idx.student_id = s.student_id
+        ) AS has_photo_blob,
         ${includeGateJoin ? "sl_latest.gate_id" : "NULL"} AS last_gate_id
       FROM outpasses o
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
-      LEFT JOIN (
-        SELECT DISTINCT student_id, 1 AS has_photo FROM student_photos
-      ) sp_idx ON sp_idx.student_id = o.student_id OR sp_idx.student_id = s.student_id
       ${
         includeGateJoin
           ? `LEFT JOIN (
@@ -213,10 +208,10 @@ export async function GET(request) {
       }
       ${whereSQL}
       ORDER BY o.emergency DESC, o.created_at DESC
-      ${usePagination ? "LIMIT ? OFFSET ?" : "LIMIT 300"}
+      ${usePagination ? `LIMIT ${Number(safeLimit)} OFFSET ${Number(safeOffset)}` : "LIMIT 300"}
     `;
 
-    const queryParams = usePagination ? [...params, safeLimit, safeOffset] : params;
+    const queryParams = params;
     const [rows, fallbackPolicy] = await Promise.all([
       query(sql, queryParams),
       getActiveFallbackPolicy(),

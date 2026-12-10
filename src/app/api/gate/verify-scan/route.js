@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +24,27 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate Student from Session
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
+    // 1. Authenticate Student from verified server Session (HMAC + MySQL user_sessions)
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Student authentication required." },
+        { status: verification.status || 401 }
+      );
+    }
+    const sessionUser = verification.session;
+    const sessionRole = String(sessionUser.role || "").toLowerCase();
+    if (sessionRole !== "student" && sessionRole !== "warden" && sessionRole !== "admin") {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized role for gate QR verification." },
+        { status: 403 }
+      );
     }
 
-    const studentId = sessionUser?.studentId || sessionUser?.id || body.studentId || body.student_id;
+    const studentId =
+      sessionRole === "student"
+        ? (sessionUser.studentId || sessionUser.id)
+        : (body.studentId || body.student_id || sessionUser.studentId || sessionUser.id);
     if (!studentId) {
       return NextResponse.json(
         { ok: false, code: "UNAUTHENTICATED", message: "Student authentication required." },

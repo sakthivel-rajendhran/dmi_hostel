@@ -1,20 +1,7 @@
 import { query } from "@/lib/db/mysql.js";
 import { NextResponse } from "next/server";
 import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
-
-function readSession(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    try {
-      return JSON.parse(decodeURIComponent(raw));
-    } catch {
-      return null;
-    }
-  }
-}
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 /**
  * GET /api/students
@@ -23,13 +10,14 @@ function readSession(request) {
  */
 export async function GET(request) {
   try {
-    const session = readSession(request);
-    if (!session?.id || !session?.role) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, message: "Authentication required." },
-        { status: 401 }
+        { ok: false, message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
+    const session = verification.session;
 
     const sessionRole = String(session.role).toLowerCase();
     if (!["warden", "staff", "hod", "correspondent", "admin"].includes(sessionRole)) {
@@ -160,10 +148,10 @@ export async function GET(request) {
       ) sp ON (sp.student_id = s.student_id OR sp.student_id = s.id)
       ${whereSQL}
       ORDER BY s.name ASC
-      ${usePagination ? "LIMIT ? OFFSET ?" : ""}
+      ${usePagination ? `LIMIT ${Number(safeLimit)} OFFSET ${Number(safeOffset)}` : ""}
     `;
 
-    const queryParams = usePagination ? [...params, safeLimit, safeOffset] : params;
+    const queryParams = params;
     let totalCount = null;
     let rows;
     if (usePagination) {

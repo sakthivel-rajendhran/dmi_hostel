@@ -4,6 +4,7 @@ import { query } from "@/lib/db/mysql.js";
 import { resolveStudentHostel } from "@/lib/auth/wardenSession.js";
 import { getImageDimensions } from "@/lib/utils/image-dimensions.js";
 import { uploadComplaintImageToCloudinary } from "@/lib/server/cloudinary.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export const COMPLAINT_CATEGORIES = [
   "Electrical Problems",
@@ -125,27 +126,18 @@ export async function ensureComplaintTables() {
 }
 
 /**
- * Parse the dmi_session cookie safely.
+ * Verify and return the authenticated server session (HMAC + MySQL user_sessions).
  */
-export function parseSessionCookie(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    try {
-      return JSON.parse(decodeURIComponent(raw));
-    } catch {
-      return null;
-    }
-  }
+export async function getVerifiedSession(request) {
+  const verification = await verifyServerSession(request);
+  return verification.ok ? verification.session : null;
 }
 
 /**
- * Authenticate Student strictly from dmi_session cookie and MySQL.
+ * Authenticate Student strictly from verified dmi_session cookie and MySQL.
  */
 export async function getAuthenticatedStudent(request) {
-  const parsed = parseSessionCookie(request);
+  const parsed = await getVerifiedSession(request);
   if (!parsed) {
     return {
       error: NextResponse.json(

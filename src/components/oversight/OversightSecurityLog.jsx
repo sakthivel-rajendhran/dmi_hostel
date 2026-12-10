@@ -76,19 +76,13 @@ export function OversightSecurityLog({ role = "correspondent" }) {
   const handleExportExcel = async () => {
     setIsExporting(true);
     try {
-      const XLSX = await import("xlsx");
+      const { exportSheetsToExcel } = await import("@/lib/utils/excelExport.js");
       const res = await reportService.exportReport({ type: "security_log" });
       if (!res.ok) throw new Error(res.message);
 
-      const wb = XLSX.utils.book_new();
-      (res.data.sheets || []).forEach((sh) => {
-        const ws = XLSX.utils.json_to_sheet(sh.data);
-        XLSX.utils.book_append_sheet(wb, ws, sh.name);
-      });
-
-      XLSX.writeFile(wb, res.data.filename);
+      await exportSheetsToExcel(res.data.sheets || [], res.data.filename);
       toast.success(`Exported ${res.data.rows.length} logs to ${res.data.filename}`);
-    } catch (err) {
+    } catch {
       toast.error("Export failed");
     } finally {
       setIsExporting(false);
@@ -99,12 +93,11 @@ export function OversightSecurityLog({ role = "correspondent" }) {
   const handleExportCSV = async () => {
     setIsExporting(true);
     try {
-      const XLSX = await import("xlsx");
+      const { objectsToCsv } = await import("@/lib/utils/excelExport.js");
       const res = await reportService.exportReport({ type: "security_log" });
       if (!res.ok) throw new Error(res.message);
 
-      const ws = XLSX.utils.json_to_sheet(res.data.rows);
-      const csv = XLSX.utils.sheet_to_csv(ws);
+      const csv = objectsToCsv(res.data.rows);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

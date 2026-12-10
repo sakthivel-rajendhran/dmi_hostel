@@ -115,14 +115,18 @@ export async function createUserSession(request, cookiePayload) {
   };
 }
 
-export function applySessionCookies(response, request, sessionRecord, rememberMe = true) {
+export function applySessionCookies(response, request, sessionRecord) {
   const secure = isHttpsRequest(request);
+  const expiresDate = new Date(
+    sessionRecord?.exp ? Number(sessionRecord.exp) : Date.now() + SESSION_MAX_AGE_MS
+  );
   const baseOptions = {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
     secure,
-    ...(rememberMe !== false ? { maxAge: SESSION_MAX_AGE_SECONDS } : {}),
+    maxAge: SESSION_MAX_AGE_SECONDS,
+    expires: expiresDate,
   };
 
   response.cookies.set("dmi_session", JSON.stringify(sessionRecord.payload), baseOptions);
@@ -171,47 +175,49 @@ export async function verifyServerSession(request) {
     return { ok: false, status: 401, code: "SESSION_EXPIRED", message: "Your session has expired. Please sign in again." };
   }
 
-  // If signed session id is present, verify HMAC + MySQL session state
+  // Require signed session id + HMAC signature + active MySQL user_sessions record
   const sig = request.cookies.get("dmi_session_sig")?.value;
-  if (parsed.sid) {
-    if (!verifySessionSignature({ sid: parsed.sid, id: parsed.id, role: parsed.role, exp: parsed.exp, sig })) {
-      return { ok: false, status: 401, code: "INVALID_SESSION", message: "Invalid session signature." };
-    }
+  if (!parsed.sid || !parsed.exp || !sig) {
+    return { ok: false, status: 401, code: "INVALID_SESSION", message: "Invalid or unsigned session. Please sign in again." };
+  }
 
-    await ensureUserSessionsTable();
-    const sessionRows = await query(
-      `SELECT id, user_id, role, last_seen_at, expires_at, absolute_expires_at, revoked_at
-       FROM user_sessions
-       WHERE id = ? AND user_id = ?
-       LIMIT 1`,
-      [String(parsed.sid), String(parsed.id)]
-    );
+  if (!verifySessionSignature({ sid: parsed.sid, id: parsed.id, role: parsed.role, exp: parsed.exp, sig })) {
+    return { ok: false, status: 401, code: "INVALID_SESSION", message: "Invalid session signature." };
+  }
 
-    if (!sessionRows || sessionRows.length === 0) {
-      return { ok: false, status: 401, code: "SESSION_NOT_FOUND", message: "Session not found." };
-    }
+  await ensureUserSessionsTable();
+  const sessionRows = await query(
+    `SELECT id, user_id, role, last_seen_at, expires_at, absolute_expires_at, revoked_at
+     FROM user_sessions
+     WHERE id = ? AND user_id = ?
+     LIMIT 1`,
+    [String(parsed.sid), String(parsed.id)]
+  );
 
-    const sRow = sessionRows[0];
-    const now = Date.now();
-    if (
-      sRow.revoked_at ||
-      new Date(sRow.expires_at).getTime() <= now ||
-      new Date(sRow.absolute_expires_at).getTime() <= now
-    ) {
-      return { ok: false, status: 401, code: "SESSION_EXPIRED", message: "Session has expired or been revoked." };
-    }
+  if (!sessionRows || sessionRows.length === 0) {
+    return { ok: false, status: 401, code: "SESSION_NOT_FOUND", message: "Session not found." };
+  }
 
-    // Bounded sliding renewal (never extends beyond absolute_expires_at = 7 days from login)
-    const lastSeenMs = new Date(sRow.last_seen_at || 0).getTime();
-    if (now - lastSeenMs > SLIDING_RENEWAL_THRESHOLD_MS) {
-      query(
-        `UPDATE user_sessions
-         SET last_seen_at = NOW(),
-             expires_at = LEAST(DATE_ADD(NOW(), INTERVAL 7 DAY), absolute_expires_at)
-         WHERE id = ? AND revoked_at IS NULL`,
-        [String(parsed.sid)]
-      ).catch(() => {});
-    }
+  const sRow = sessionRows[0];
+  const now = Date.now();
+  if (
+    sRow.revoked_at ||
+    new Date(sRow.expires_at).getTime() <= now ||
+    new Date(sRow.absolute_expires_at).getTime() <= now
+  ) {
+    return { ok: false, status: 401, code: "SESSION_EXPIRED", message: "Session has expired or been revoked." };
+  }
+
+  // Bounded sliding renewal (never extends beyond absolute_expires_at = 7 days from login)
+  const lastSeenMs = new Date(sRow.last_seen_at || 0).getTime();
+  if (now - lastSeenMs > SLIDING_RENEWAL_THRESHOLD_MS) {
+    query(
+      `UPDATE user_sessions
+       SET last_seen_at = NOW(),
+           expires_at = LEAST(DATE_ADD(NOW(), INTERVAL 7 DAY), absolute_expires_at)
+       WHERE id = ? AND revoked_at IS NULL`,
+      [String(parsed.sid)]
+    ).catch(() => {});
   }
 
   return { ok: true, session: parsed };

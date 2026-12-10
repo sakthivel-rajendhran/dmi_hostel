@@ -18,12 +18,24 @@ import {
   ensureHolidayOutpassTables,
 } from "@/lib/server/holidayOutpass.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export async function POST(request) {
   try {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      );
+    }
+    const sessionUser = verification.session;
+
     const body = await request.json();
 
-    const stuId = body.studentId || body.student_id;
+    const sessionRole = String(sessionUser.role || "").toLowerCase();
+    const authStudentId = sessionUser.studentId || sessionUser.id;
+    const stuId = sessionRole === "student" ? authStudentId : (body.studentId || body.student_id);
     if (!stuId) {
       return NextResponse.json(
         { ok: false, message: "student_id is required." },
@@ -31,22 +43,17 @@ export async function POST(request) {
       );
     }
 
-    // Check server session cookie for student identity verification
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
+    if (sessionRole === "student" && body.studentId && String(body.studentId) !== String(authStudentId)) {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized: You cannot submit an outpass for another student." },
+        { status: 403 }
+      );
     }
-    if (sessionUser && sessionUser.role === "student") {
-      const authStudentId = sessionUser.studentId || sessionUser.id;
-      if (stuId !== authStudentId) {
-        return NextResponse.json(
-          { ok: false, code: "FORBIDDEN", message: "Unauthorized: You cannot submit an outpass for another student." },
-          { status: 403 }
-        );
-      }
+    if (!["student", "warden", "admin"].includes(sessionRole)) {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized role for outpass application." },
+        { status: 403 }
+      );
     }
 
     if (!body.destination || !String(body.destination).trim()) {

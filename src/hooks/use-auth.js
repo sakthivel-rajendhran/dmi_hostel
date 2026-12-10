@@ -35,7 +35,10 @@ export function useAuth() {
       }
     };
     const handleUpdated = (e) => {
-      if (e?.detail !== undefined) {
+      if (e?.detail && typeof e.detail === "object" && e.detail.loggedOut) {
+        setSession(null);
+        setLoading(false);
+      } else if (e?.detail && typeof e.detail === "object" && e.detail.user) {
         setSession(e.detail);
         setLoading(false);
       } else {

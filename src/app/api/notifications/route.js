@@ -1,24 +1,16 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { sendPushToAllStudents, sendPushToUser } from "@/lib/server/webPush.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
-function readSession(request) {
-  const raw = request.cookies.get("dmi_session")?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    try {
-      return JSON.parse(decodeURIComponent(raw));
-    } catch {
-      return null;
-    }
-  }
+async function readSession(request) {
+  const verification = await verifyServerSession(request);
+  return verification.ok ? verification.session : null;
 }
 
 export async function GET(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id || !session?.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },
@@ -89,7 +81,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id || !session?.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },

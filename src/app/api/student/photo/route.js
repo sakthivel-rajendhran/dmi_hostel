@@ -9,6 +9,7 @@ import {
   uploadStudentProfileToCloudinary,
   deleteCloudinaryAsset,
 } from "@/lib/server/cloudinary.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIMES = new Set([
@@ -21,20 +22,9 @@ const ALLOWED_MIMES = new Set([
 // Prevent concurrent uploads for the same student profile on the server
 const activeUploads = new Set();
 
-function getAuthenticatedStudentSession(request) {
-  const sessionCookie = request.cookies.get("dmi_session")?.value;
-  if (!sessionCookie) return null;
-  try {
-    const parsed = JSON.parse(sessionCookie);
-    if (!parsed?.id) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
 async function resolveAuthenticatedStudent(request) {
-  const sessionUser = getAuthenticatedStudentSession(request);
+  const verification = await verifyServerSession(request);
+  const sessionUser = verification.ok ? verification.session : null;
   if (!sessionUser) {
     return {
       ok: false,

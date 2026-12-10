@@ -1,30 +1,86 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
-import { query } from "@/lib/db/mysql.js";
-import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { query, getPool } from "@/lib/db/mysql.js";
+import { verifyPassword } from "@/lib/auth/password.js";
 import { createUserSession, applySessionCookies } from "@/lib/auth/session.js";
 
-function verifyStoredPassword(candidatePassword, storedPassword) {
-  if (!candidatePassword) return false;
-  if (!storedPassword) {
-    return candidatePassword === WORKFLOW_CONFIG.defaultPassword;
+const MAX_FAILED_LOGIN_ATTEMPTS = 15;
+
+function getClientIp(request) {
+  const vercelIp = request.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) return vercelIp.split(",")[0].trim();
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) return realIp.trim();
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return "unknown";
+}
+
+async function ensureAuthRateLimitsTable() {
+  if (globalThis.__dmiAuthRateLimitsEnsured) return;
+  if (!globalThis.__dmiAuthRateLimitsPromise) {
+    globalThis.__dmiAuthRateLimitsPromise = query(`
+      CREATE TABLE IF NOT EXISTS auth_rate_limits (
+        rate_key VARCHAR(191) NOT NULL PRIMARY KEY,
+        attempts INT NOT NULL DEFAULT 0,
+        window_started_at DATETIME NOT NULL,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `)
+      .then((r) => {
+        globalThis.__dmiAuthRateLimitsEnsured = true;
+        return r;
+      })
+      .catch((err) => {
+        globalThis.__dmiAuthRateLimitsPromise = null;
+        throw err;
+      });
   }
-  const stored = String(storedPassword);
-  if (stored.startsWith("scrypt:")) {
-    const parts = stored.split(":");
-    if (parts.length !== 3) return false;
-    const [, salt, hexHash] = parts;
-    if (!salt || !hexHash) return false;
-    try {
-      const derived = crypto.scryptSync(candidatePassword, salt, 64);
-      const expected = Buffer.from(hexHash, "hex");
-      if (derived.length !== expected.length) return false;
-      return crypto.timingSafeEqual(derived, expected);
-    } catch {
-      return false;
-    }
+  return globalThis.__dmiAuthRateLimitsPromise;
+}
+
+/**
+ * Atomically checks and increments the login attempt counter inside a MySQL transaction
+ * so concurrent brute-force requests cannot bypass the threshold via a TOCTOU race.
+ */
+async function acquireLoginAttemptSlot(key) {
+  let conn = null;
+  try {
+    await ensureAuthRateLimitsTable();
+    const safeKey = key.slice(0, 191);
+    conn = await getPool().getConnection();
+    await conn.beginTransaction();
+
+    await conn.execute(
+      `INSERT INTO auth_rate_limits (rate_key, attempts, window_started_at)
+       VALUES (?, 1, NOW())
+       ON DUPLICATE KEY UPDATE
+         attempts = IF(window_started_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE), 1, attempts + 1),
+         window_started_at = IF(window_started_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE), NOW(), window_started_at)`,
+      [safeKey]
+    );
+
+    const [rows] = await conn.execute(
+      `SELECT attempts FROM auth_rate_limits WHERE rate_key = ? LIMIT 1`,
+      [safeKey]
+    );
+    await conn.commit();
+    const attempts = Number(rows?.[0]?.attempts || 0);
+    return { blocked: attempts > MAX_FAILED_LOGIN_ATTEMPTS };
+  } catch {
+    if (conn) await conn.rollback().catch(() => {});
+    return { blocked: false };
+  } finally {
+    if (conn) conn.release();
   }
-  return candidatePassword === stored;
+}
+
+async function clearFailedLogin(key) {
+  try {
+    await ensureAuthRateLimitsTable();
+    await query(`DELETE FROM auth_rate_limits WHERE rate_key = ?`, [key.slice(0, 191)]);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function POST(request) {
@@ -41,6 +97,14 @@ export async function POST(request) {
 
     const cleanId = String(identifier).trim().toLowerCase();
     const cleanPass = String(password).trim();
+    const rateKey = `${getClientIp(request)}:${cleanId}`;
+
+    if ((await acquireLoginAttemptSlot(rateKey)).blocked) {
+      return NextResponse.json(
+        { ok: false, code: "RATE_LIMITED", message: "Too many failed login attempts. Please wait a few minutes and try again." },
+        { status: 429 }
+      );
+    }
 
     // Query MySQL users table joining with students table
     const rows = await query(
@@ -142,17 +206,16 @@ export async function POST(request) {
       }
     }
 
-    // Verify password: keep existing default/institutional credential compatibility plus scrypt & DB password verification
-    const isDefault = cleanPass === WORKFLOW_CONFIG.defaultPassword;
-    const isMockValid = ["student123", "admin123", "pass123", "Staff@123"].includes(cleanPass);
-    const isStoredValid = verifyStoredPassword(cleanPass, user.password);
+    // Strictly verify password against stored scrypt hash (no legacy plaintext/mock fallback)
+    const isStoredValid = await verifyPassword(cleanPass, user.password);
 
-    if (!isDefault && !isMockValid && !isStoredValid) {
+    if (!isStoredValid) {
       return NextResponse.json(
         { ok: false, code: "INVALID_CREDENTIALS", message: "Invalid Email / Login ID or password." },
         { status: 401 }
       );
     }
+    await clearFailedLogin(rateKey);
 
     // Construct unified user session
     let parsedAssignedYears = null;

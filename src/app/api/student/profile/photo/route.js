@@ -1,82 +1,48 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { getImageDimensions } from "@/lib/utils/image-dimensions.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024; // 15 MB
 const MIN_DIMENSION_PX = 200;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /**
- * Extracts and verifies student identity from headers, cookies, or body
+ * Extracts and verifies student identity strictly from verified server session cookie
  */
-async function authenticateRequest(request, requestedStudentId = null) {
-  // 1. Check custom headers
-  const headerStudentId = request.headers.get("x-student-id") || request.headers.get("x-user-id");
-  const authHeader = request.headers.get("authorization") || "";
+async function authenticateRequest(request, requestedStudentId = null, allowStaffRead = false) {
+  const verification = await verifyServerSession(request);
+  if (!verification.ok) {
+    return { authenticated: false, status: 401, error: "Authentication required" };
+  }
+  const session = verification.session;
+  const role = String(session.role || "").toLowerCase();
+  const authStudentId = String(session.studentId || session.id || "").trim();
 
-  let candidateId = headerStudentId;
-
-  // Extract from Bearer token if present (e.g. mock-jwt-token-CSE-3-001-...)
-  if (!candidateId && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.substring(7).trim();
-    const tokenMatch = token.match(/mock-jwt-(?:token-)?([A-Za-z0-9_-]+)-\d+/);
-    if (tokenMatch && tokenMatch[1]) {
-      candidateId = tokenMatch[1];
+  if (role === "student") {
+    if (requestedStudentId && String(requestedStudentId).trim() !== authStudentId) {
+      return {
+        authenticated: false,
+        status: 403,
+        error: "Unauthorized: You cannot access or modify another student's photo",
+      };
     }
+    const cleanId = authStudentId;
+    if (!cleanId) return { authenticated: false, status: 401, error: "Authentication required" };
+    return { authenticated: true, studentId: cleanId, role };
   }
 
-  // Fallback to requestedStudentId only if header/bearer not supplied
-  if (!candidateId && requestedStudentId) {
-    candidateId = requestedStudentId;
+  if (allowStaffRead && ["warden", "staff", "hod", "correspondent", "admin"].includes(role)) {
+    const targetId = String(requestedStudentId || "").trim();
+    if (!targetId) return { authenticated: false, status: 400, error: "Student ID is required" };
+    return { authenticated: true, studentId: targetId, role };
   }
 
-  // Fallback to query param if provided
-  if (!candidateId) {
-    const { searchParams } = new URL(request.url);
-    candidateId = searchParams.get("studentId");
-  }
-
-  if (!candidateId) {
-    return { authenticated: false, error: "Authentication required" };
-  }
-
-  const cleanId = String(candidateId).trim();
-
-  // If a specific student ID was requested and differs from authenticated user, reject unauthorized modification
-  if (requestedStudentId && String(requestedStudentId).trim() !== cleanId) {
-    return {
-      authenticated: false,
-      error: "Unauthorized: You cannot access or modify another student's photo",
-    };
-  }
-
-  // Verify candidate exists in database
-  try {
-    const userRows = await query(
-      "SELECT id, role FROM users WHERE id = ? LIMIT 1",
-      [cleanId]
-    );
-
-    const studentRows = await query(
-      "SELECT id, student_id FROM students WHERE id = ? OR student_id = ? LIMIT 1",
-      [cleanId, cleanId]
-    );
-
-    if ((!userRows || userRows.length === 0) && (!studentRows || studentRows.length === 0)) {
-      // Allow valid formatted student ID during registration IF requested matches candidate
-      const isRegistrationId = /^[A-Z&]{2,6}-[1-4]-\d{3}$/i.test(cleanId);
-      if (isRegistrationId && (!requestedStudentId || requestedStudentId === cleanId)) {
-        return { authenticated: true, studentId: cleanId, isNew: true };
-      }
-      return { authenticated: false, error: "Invalid student account" };
-    }
-
-    const studentId = studentRows?.[0]?.student_id || studentRows?.[0]?.id || userRows?.[0]?.id || cleanId;
-    return { authenticated: true, studentId, user: userRows?.[0] };
-  } catch (err) {
-    console.error("Auth verification error in photo route:", err);
-    return { authenticated: false, error: "Database error during authentication" };
-  }
+  return {
+    authenticated: false,
+    status: 403,
+    error: "Unauthorized: Only the student can modify their profile photo",
+  };
 }
 
 /**
@@ -86,14 +52,13 @@ async function authenticateRequest(request, requestedStudentId = null) {
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    let studentId = searchParams.get("studentId");
+    const requestedStudentId = searchParams.get("studentId");
 
-    if (!studentId) {
-      const auth = await authenticateRequest(request);
-      if (auth.authenticated) {
-        studentId = auth.studentId;
-      }
+    const auth = await authenticateRequest(request, requestedStudentId, true);
+    if (!auth.authenticated) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status || 401 });
     }
+    const studentId = auth.studentId;
 
     if (!studentId) {
       return NextResponse.json({ error: "Student ID is required" }, { status: 400 });

@@ -3,6 +3,7 @@ import { getPool } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export const dynamic = "force-dynamic";
 
@@ -39,21 +40,15 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate Student strictly from server-side Session Cookie
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
-    }
-
-    if (!sessionUser?.id) {
+    // 1. Authenticate Student strictly from verified server-side Session Cookie
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "You must be authenticated as a student to submit gate movement." },
-        { status: 401 }
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: "You must be authenticated as a student to submit gate movement." },
+        { status: verification.status || 401 }
       );
     }
+    const sessionUser = verification.session;
     if (String(sessionUser.role || "").toLowerCase() !== "student") {
       return NextResponse.json(
         { ok: false, code: "FORBIDDEN", message: "Forbidden: Only students can record gate movement." },

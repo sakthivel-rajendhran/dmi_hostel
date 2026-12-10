@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
+import { hashPassword } from "@/lib/auth/password.js";
 import { allocateNextStudentId } from "@/lib/utils/student-id.js";
 import { getFloorForRoom } from "@/lib/validators.js";
 
@@ -83,6 +84,7 @@ export async function POST(request) {
     }
 
     const defaultPassword = WORKFLOW_CONFIG.defaultPassword || "DmiCE@1202";
+    const hashedDefaultPassword = await hashPassword(defaultPassword);
 
     // 4. Handle Resident Photo Buffer
     let photoBuffer = null;
@@ -130,7 +132,7 @@ export async function POST(request) {
         [
           studentId,
           cleanEmail,
-          defaultPassword,
+          hashedDefaultPassword,
           cleanName,
           cleanPhone,
           photoUrl,

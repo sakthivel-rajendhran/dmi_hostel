@@ -67,13 +67,13 @@ function fmtFull(d) {
   });
 }
 
-// ─── Excel export (SheetJS via CDN shim — bundled via xlsx package) ───────────
+// ─── Excel export (via write-excel-file) ────────────────────────────────────────
 async function downloadExcel(rows, filename = "Student_Registration_Report.xlsx") {
   if (!rows || rows.length === 0) {
     toast.error("No records to export.");
     return;
   }
-  const XLSX = await import("xlsx");
+  const { exportAoaToExcel } = await import("@/lib/utils/excelExport.js");
   const wsData = [
     ["Student ID", "Register Number", "Name", "Email", "Phone", "Department", "Year", "Room No", "Registered On",
      "Approval Status", "Decision Date", "Rejection Reason"],
@@ -92,10 +92,7 @@ async function downloadExcel(rows, filename = "Student_Registration_Report.xlsx"
       r.rejection_reason || "—",
     ]),
   ];
-  const ws = XLSX.utils.aoa_to_sheet(wsData);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "RegistrationRequests");
-  XLSX.writeFile(wb, filename);
+  await exportAoaToExcel(wsData, filename, "RegistrationRequests");
   toast.success(`Exported ${rows.length} record(s) to ${filename}`);
 }
 

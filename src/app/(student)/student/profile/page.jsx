@@ -30,6 +30,7 @@ import {
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth.js";
+import { updateSessionUser } from "@/lib/services/authService.js";
 import { useMyProfile, useProfileCompleteness, useUpdateProfile } from "@/hooks/queries/useStudents.js";
 import { queryKeys } from "@/hooks/queries/queryKeys.js";
 import { studentProfileSchema } from "@/lib/validators.js";
@@ -195,25 +196,11 @@ export default function StudentProfilePage() {
   const syncUploadedPhoto = (photoUrl) => {
     if (!photoUrl) return;
     setUploadedPhotoOverride(photoUrl);
-    if (typeof window !== "undefined") {
-      try {
-        for (const storage of [localStorage, sessionStorage]) {
-          const raw = storage.getItem("dmi_auth_session_v2");
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.user) {
-              parsed.user.photo = photoUrl;
-              parsed.user.photoUrl = photoUrl;
-              parsed.user.avatarUrl = photoUrl;
-              storage.setItem("dmi_auth_session_v2", JSON.stringify(parsed));
-            }
-          }
-        }
-        window.dispatchEvent(new Event("dmi_session_updated"));
-      } catch {
-        // Ignore storage sync errors
-      }
-    }
+    updateSessionUser({
+      photo: photoUrl,
+      photoUrl,
+      avatarUrl: photoUrl,
+    });
     queryClient.invalidateQueries({ queryKey: queryKeys.students.detail(studentId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.students.completeness(studentId) });
   };
@@ -600,7 +587,37 @@ export default function StudentProfilePage() {
             <div className="relative">
               <div
                 data-testid="student-profile-photo-display"
-                className="relative w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 border-slate-200/90 bg-slate-100 shadow-sm flex items-center justify-center aspect-square"
+                role={isEditingProfile ? "button" : undefined}
+                tabIndex={isEditingProfile ? 0 : undefined}
+                aria-label={isEditingProfile ? "Change profile picture" : undefined}
+                title={isEditingProfile ? "Click to change profile picture" : undefined}
+                onClick={
+                  isEditingProfile
+                    ? (e) => {
+                        e.stopPropagation();
+                        if (!isUploadingPhoto) {
+                          fileInputRef.current?.click();
+                        }
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  isEditingProfile
+                    ? (e) => {
+                        if ((e.key === "Enter" || e.key === " ") && !isUploadingPhoto) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          fileInputRef.current?.click();
+                        }
+                      }
+                    : undefined
+                }
+                className={cn(
+                  "relative group w-20 h-20 sm:w-40 sm:h-40 md:w-52 md:h-52 lg:w-[250px] lg:h-[250px] rounded-full overflow-hidden border-2 bg-slate-100 shadow-sm flex items-center justify-center aspect-square transition-all duration-150",
+                  isEditingProfile
+                    ? "border-primary/70 ring-2 ring-primary/25 hover:ring-primary/50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    : "border-slate-200/90"
+                )}
               >
                 {hasPhoto ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
@@ -619,33 +636,21 @@ export default function StudentProfilePage() {
                   </div>
                 )}
 
+                {isEditingProfile && !isUploadingPhoto && (
+                  <div className="absolute inset-x-0 bottom-0 bg-slate-900/55 group-hover:bg-slate-900/70 text-white py-1 sm:py-1.5 flex items-center justify-center gap-1 transition-colors pointer-events-none">
+                    <Camera className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className="hidden sm:inline text-[11px] font-semibold tracking-wide">
+                      Change Photo
+                    </span>
+                  </div>
+                )}
+
                 {isUploadingPhoto && (
                   <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
                     <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-white animate-spin" />
                   </div>
                 )}
               </div>
-
-              <button
-                type="button"
-                data-testid="profile-photo-pencil-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!isUploadingPhoto) {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                disabled={isUploadingPhoto}
-                aria-label="Edit Profile Photo"
-                title="Change Profile Photo"
-                className="absolute bottom-0 right-0 sm:bottom-2 sm:right-2 w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200/90 shadow-md flex items-center justify-center text-slate-700 hover:text-primary transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer disabled:opacity-60"
-              >
-                {isUploadingPhoto ? (
-                  <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin text-primary" />
-                ) : (
-                  <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                )}
-              </button>
             </div>
 
             {/* Hidden file input */}

@@ -22,6 +22,7 @@ import {
   HOD_APPROVAL_SETTING_KEY,
   getApprovalControlStatus,
 } from "@/lib/server/approvalControls.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export async function POST(request, context) {
   try {
@@ -33,21 +34,15 @@ export async function POST(request, context) {
     const rawRemarks = body.remarks || body.reason || body.note || "";
     const remarks = String(rawRemarks).trim();
 
-    // 0. Check server session cookie for authentication & role enforcement
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
-    }
-
-    if (!sessionUser?.id) {
+    // 0. Check server session cookie (HMAC + MySQL user_sessions verified)
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "Authentication required." },
-        { status: 401 }
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
+    const sessionUser = verification.session;
 
     if (sessionUser.role === "student") {
       return NextResponse.json(

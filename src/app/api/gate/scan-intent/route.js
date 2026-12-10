@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export const dynamic = "force-dynamic";
 
@@ -22,21 +23,15 @@ export async function POST(request) {
       );
     }
 
-    // 1. Authenticate student strictly from server-side session cookie
-    let sessionUser = null;
-    const sessionCookie = request.cookies.get("dmi_session")?.value;
-    if (sessionCookie) {
-      try {
-        sessionUser = JSON.parse(sessionCookie);
-      } catch {}
-    }
-
-    if (!sessionUser?.id) {
+    // 1. Authenticate student strictly from verified server-side session cookie
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, code: "UNAUTHENTICATED", message: "You must be logged in as a student to scan gate QR." },
-        { status: 401 }
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: "You must be logged in as a student to scan gate QR." },
+        { status: verification.status || 401 }
       );
     }
+    const sessionUser = verification.session;
     if (String(sessionUser.role || "").toLowerCase() !== "student") {
       return NextResponse.json(
         { ok: false, code: "FORBIDDEN", message: "Forbidden: Only students can execute gate QR scans." },

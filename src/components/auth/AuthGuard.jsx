@@ -15,8 +15,9 @@ import { LoadingScreen } from "@/components/ui/LoadingScreen.jsx";
  */
 export function AuthGuard({ allowedRoles = [], children }) {
   const router = useRouter();
-  const { session, role, loading, logout } = useAuth();
+  const { session, role, loading } = useAuth();
   const [authorized, setAuthorized] = useState(false);
+  const allowedRolesKey = allowedRoles.join(",");
 
   useEffect(() => {
     if (loading) return;
@@ -26,7 +27,8 @@ export function AuthGuard({ allowedRoles = [], children }) {
       return;
     }
 
-    if (allowedRoles.length > 0 && !allowedRoles.includes(role)) {
+    const allowedList = allowedRolesKey ? allowedRolesKey.split(",") : [];
+    if (allowedList.length > 0 && !allowedList.includes(role)) {
       const destination = getHomeRoute(role);
       router.replace(destination);
       return;
@@ -72,7 +74,7 @@ export function AuthGuard({ allowedRoles = [], children }) {
       setAuthorized(true);
     }, 0);
     return () => clearTimeout(authTimer);
-  }, [session, role, loading, allowedRoles, router]);
+  }, [session, role, loading, allowedRolesKey, router]);
 
   if (loading || !authorized) {
     return <LoadingScreen message="Verifying hostel authorization credentials..." />;

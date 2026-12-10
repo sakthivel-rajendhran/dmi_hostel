@@ -582,4 +582,194 @@ body {
   }
 }
 
+/* ========================================================= */
+/* Developer Profile Card Staggered Animations               */
+/* ========================================================= */
+@keyframes devCardEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes devPhotoZoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes devGoldRingReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) rotate(-24deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes devPhotoFloatSettle {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes devCharReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes devBadgeReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes devBadgeShine {
+  0% {
+    opacity: 0;
+    transform: translate3d(-130%, 0, 0) skewX(-20deg);
+  }
+  20% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(220%, 0, 0) skewX(-20deg);
+  }
+}
+
+@keyframes devSlideLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes devSlideRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes devFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes devAccentBarReveal {
+  0% {
+    opacity: 0.35;
+    transform: scaleX(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.dev-card-enter {
+  animation: devCardEnter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-photo-zoom {
+  animation: devPhotoZoom 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-gold-ring-reveal {
+  animation: devGoldRingReveal 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-photo-float-settle {
+  animation: devPhotoFloatSettle 2.4s ease-in-out 1 both;
+}
+
+.dev-char-reveal {
+  display: inline-block;
+  animation: devCharReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-badge-reveal {
+  animation: devBadgeReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-badge-shine {
+  animation: devBadgeShine 900ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+.dev-slide-left {
+  animation: devSlideLeft 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-slide-right {
+  animation: devSlideRight 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dev-fade-in {
+  animation: devFadeIn 420ms ease-out both;
+}
+
+.dev-accent-reveal {
+  transform-origin: center;
+  animation: devAccentBarReveal 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-card-enter,
+  .dev-photo-zoom,
+  .dev-gold-ring-reveal,
+  .dev-photo-float-settle,
+  .dev-char-reveal,
+  .dev-badge-reveal,
+  .dev-badge-shine,
+  .dev-slide-left,
+  .dev-slide-right,
+  .dev-fade-in,
+  .dev-accent-reveal {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
 

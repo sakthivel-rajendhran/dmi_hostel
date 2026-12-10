@@ -155,10 +155,13 @@ export async function restoreSessionFromServer() {
       cache: "no-store",
     });
     if (!res.ok) {
-      memorySession = null;
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.removeItem(SESSION_KEY);
-      return null;
+      if (res.status === 401 || res.status === 403) {
+        memorySession = null;
+        sessionStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem(SESSION_KEY);
+        return null;
+      }
+      return getCurrentSession();
     }
     const json = await res.json();
     if (json?.ok && json?.data?.user) {
@@ -207,6 +210,34 @@ export function setSessionForTesting(sessionOrUser) {
 }
 
 /**
+ * Updates fields on the active user session in memory and sessionStorage
+ * without clearing or invalidating the authenticated session.
+ * @param {object} userPatch
+ */
+export function updateSessionUser(userPatch = {}) {
+  if (!userPatch || typeof userPatch !== "object") return getCurrentSession();
+  const current = getCurrentSession();
+  if (!current?.user) return current;
+
+  const updatedSession = {
+    ...current,
+    user: {
+      ...current.user,
+      ...userPatch,
+    },
+  };
+  memorySession = updatedSession;
+  if (typeof window !== "undefined") {
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(updatedSession));
+      localStorage.removeItem(SESSION_KEY);
+    } catch {}
+    window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: updatedSession }));
+  }
+  return updatedSession;
+}
+
+/**
  * Clears the active session
  */
 export async function logout() {
@@ -227,7 +258,7 @@ export async function logout() {
         credentials: "include",
       });
     } catch {}
-    window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: null }));
+    window.dispatchEvent(new CustomEvent("dmi_session_updated", { detail: { loggedOut: true } }));
   }
   return successResponse({ loggedOut: true });
 }
@@ -255,6 +286,7 @@ export const authService = {
   changePassword,
   getCurrentSession,
   restoreSessionFromServer,
+  updateSessionUser,
   setSessionForTesting,
   logout,
   switchRoleInstantly,

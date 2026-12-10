@@ -1,17 +1,39 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect } from "react";
 import Image from "next/image";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { HeroSection } from "@/components/login/hero-section";
 import { LoginCard } from "@/components/login/login-card";
 import { BackgroundScene } from "@/components/login/background-scene";
+import { LoadingScreen } from "@/components/ui/LoadingScreen.jsx";
+import { useAuth } from "@/hooks/use-auth.js";
+import { getHomeRoute } from "@/config/roles.js";
 import { motion } from "framer-motion";
 
 import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { session, role, loading } = useAuth();
+
+  useEffect(() => {
+    if (loading || !session || !role) return;
+    const authSession = session as {
+      mustChangePassword?: boolean;
+      user?: { mustChangePassword?: boolean };
+    };
+    const mustChange = Boolean(authSession.mustChangePassword ?? authSession.user?.mustChangePassword);
+    if (mustChange) {
+      router.replace("/change-password");
+    } else {
+      router.replace(getHomeRoute(role));
+    }
+  }, [loading, session, role, router]);
+
+  if (loading || (session && role)) {
+    return <LoadingScreen message="Restoring your session..." />;
+  }
 
   return (
     <div className="relative min-h-dvh lg:h-dvh lg:overflow-hidden w-full overflow-x-hidden flex flex-col lg:grid lg:grid-rows-[auto_minmax(0,1fr)]">
@@ -91,13 +113,6 @@ export default function LoginPage() {
           />
         </div>
       </main>
-
-      {/* 4. Mobile Hero Summary (<1024px only) */}
-      <div className="lg:hidden relative z-20 px-6 pb-4 text-center text-white/90 select-none text-shadow-hero">
-        <p className="font-caveat text-lg text-white/95 italic font-bold">
-          &ldquo;DMI – Learn, Grow, Belong&rdquo;
-        </p>
-      </div>
     </div>
   );
 }

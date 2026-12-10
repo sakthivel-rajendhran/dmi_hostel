@@ -99,7 +99,7 @@ export function LateReturnsAudit({ role = "correspondent" }) {
   const handleExportExcel = async () => {
     setIsExporting(true);
     try {
-      const XLSX = await import("xlsx");
+      const { exportSheetsToExcel } = await import("@/lib/utils/excelExport.js");
       const exportRows = reportData.map((row) => ({
         "Pass ID": row.id,
         "Student ID": row.studentId,
@@ -116,13 +116,10 @@ export function LateReturnsAudit({ role = "correspondent" }) {
         "Status": row.status,
       }));
 
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      XLSX.utils.book_append_sheet(wb, ws, "Late Returns Audit");
       const filename = `DMI-LateReturns_${activeTab}_${new Date().toISOString().split("T")[0]}.xlsx`;
-      XLSX.writeFile(wb, filename);
+      await exportSheetsToExcel([{ name: "Late Returns Audit", data: exportRows }], filename);
       toast.success(`Exported ${exportRows.length} rows to Excel`);
-    } catch (err) {
+    } catch {
       toast.error("Export failed");
     } finally {
       setIsExporting(false);
@@ -133,7 +130,7 @@ export function LateReturnsAudit({ role = "correspondent" }) {
   const handleExportCSV = async () => {
     setIsExporting(true);
     try {
-      const XLSX = await import("xlsx");
+      const { objectsToCsv } = await import("@/lib/utils/excelExport.js");
       const exportRows = reportData.map((row) => ({
         "Pass ID": row.id,
         "Student ID": row.studentId,
@@ -150,8 +147,7 @@ export function LateReturnsAudit({ role = "correspondent" }) {
         "Status": row.status,
       }));
 
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      const csv = XLSX.utils.sheet_to_csv(ws);
+      const csv = objectsToCsv(exportRows);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

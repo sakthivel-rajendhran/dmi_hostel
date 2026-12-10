@@ -180,8 +180,7 @@ export async function GET(request) {
     }
 
     if (usePagination) {
-      searchSQL += "\n      LIMIT ? OFFSET ?";
-      searchParamsList.push(safeLimit, safeOffset);
+      searchSQL += `\n      LIMIT ${Number(safeLimit)} OFFSET ${Number(safeOffset)}`;
     }
 
     const pool = getPool();

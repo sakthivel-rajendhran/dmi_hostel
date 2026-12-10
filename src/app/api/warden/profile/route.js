@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import {
+  verifyServerSession,
+  isHttpsRequest,
+  SESSION_MAX_AGE_SECONDS,
+} from "@/lib/auth/session.js";
 
 const NAME_MIN_LENGTH = 2;
 const NAME_MAX_LENGTH = 80;
@@ -9,28 +14,17 @@ const NAME_MAX_LENGTH = 80;
  * and MySQL users table. Never trusts browser-supplied user IDs.
  */
 async function getAuthenticatedWarden(request) {
-  const rawCookie = request.cookies.get("dmi_session")?.value;
-  if (!rawCookie) {
+  const verification = await verifyServerSession(request);
+  if (!verification.ok) {
     return {
       error: NextResponse.json(
-        { ok: false, message: "Authentication required. Please sign in again." },
-        { status: 401 }
+        { ok: false, message: verification.message || "Authentication required. Please sign in again." },
+        { status: verification.status || 401 }
       ),
     };
   }
 
-  let parsedSession = null;
-  try {
-    parsedSession = JSON.parse(rawCookie);
-  } catch {
-    return {
-      error: NextResponse.json(
-        { ok: false, message: "Invalid session. Please sign in again." },
-        { status: 401 }
-      ),
-    };
-  }
-
+  const parsedSession = verification.session;
   const sessionUserId = parsedSession?.id ? String(parsedSession.id).trim() : "";
   if (!sessionUserId) {
     return {
@@ -191,7 +185,7 @@ export async function PUT(request) {
       },
     });
 
-    // Keep server-readable session cookie name synchronized on refresh
+    // Keep server-readable session cookie name synchronized on refresh while preserving secure/HttpOnly/7-day flags
     response.cookies.set(
       "dmi_session",
       JSON.stringify({
@@ -200,9 +194,13 @@ export async function PUT(request) {
       }),
       {
         path: "/",
-        httpOnly: false,
+        httpOnly: true,
         sameSite: "lax",
-        maxAge: 60 * 60 * 24 * 7,
+        secure: isHttpsRequest(request),
+        maxAge: SESSION_MAX_AGE_SECONDS,
+        expires: auth.session?.exp
+          ? new Date(Number(auth.session.exp))
+          : new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000),
       }
     );
 

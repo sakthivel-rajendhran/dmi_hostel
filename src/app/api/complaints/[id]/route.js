@@ -15,7 +15,7 @@ import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 import { deleteCloudinaryAsset } from "@/lib/server/cloudinary.js";
 import {
   ensureComplaintTables,
-  parseSessionCookie,
+  getVerifiedSession,
   getAuthenticatedStudent,
   saveComplaintImage,
   formatComplaintRow,
@@ -47,7 +47,7 @@ export async function GET(request, context) {
   try {
     await ensureComplaintTables();
     const { id } = await context.params;
-    const session = parseSessionCookie(request);
+    const session = await getVerifiedSession(request);
     if (!session || !session.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },
@@ -150,7 +150,7 @@ export async function PATCH(request, context) {
   try {
     await ensureComplaintTables();
     const { id } = await context.params;
-    const session = parseSessionCookie(request);
+    const session = await getVerifiedSession(request);
     if (!session || !session.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },

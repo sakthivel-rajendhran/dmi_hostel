@@ -5,7 +5,7 @@
 
 import { MOCK_USERS, STORAGE_KEYS, getPersistentMock, setPersistentMock } from "@/lib/mock/index.js";
 import { ROLES } from "@/config/roles.js";
-import { getCurrentSession, setSessionForTesting } from "./authService.js";
+import { getCurrentSession, updateSessionUser } from "./authService.js";
 import { simulateLatency, successResponse, errorResponse } from "./base.js";
 
 const PREFS_STORAGE_KEY = "dmi_staff_preferences_v2";
@@ -20,6 +20,7 @@ export async function getProfile(userId) {
   if (typeof window !== "undefined" && targetId) {
     try {
       const res = await fetch(`/api/staff/profile?userId=${encodeURIComponent(targetId)}`, {
+        credentials: "include",
         headers: {
           "x-user-id": targetId,
         },
@@ -66,6 +67,7 @@ export async function updateProfile(patch = {}) {
     try {
       const res = await fetch("/api/staff/profile", {
         method: "PUT",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           "x-user-id": targetId,
@@ -86,18 +88,13 @@ export async function updateProfile(patch = {}) {
 
       // Update active session with the persisted values
       if (session && session.user) {
-        const updatedSession = {
-          ...session,
-          user: {
-            ...session.user,
-            name: json.data.name || patch.name || session.user.name,
-            department: json.data.department || patch.department || session.user.department,
-            dept: json.data.department || patch.department || session.user.department,
-            email: json.data.email || patch.email || session.user.email,
-            designation: json.data.designation || patch.designation || session.user.designation,
-          },
-        };
-        setSessionForTesting(updatedSession);
+        updateSessionUser({
+          name: json.data.name || patch.name || session.user.name,
+          department: json.data.department || patch.department || session.user.department,
+          dept: json.data.department || patch.department || session.user.department,
+          email: json.data.email || patch.email || session.user.email,
+          designation: json.data.designation || patch.designation || session.user.designation,
+        });
       }
 
       return successResponse(json.data);

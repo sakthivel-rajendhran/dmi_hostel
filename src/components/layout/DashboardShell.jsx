@@ -412,7 +412,7 @@ export function DashboardShell({ children }) {
                         label: "Profile",
                         href:
                           roleKey === ROLES.WARDEN
-                            ? "/warden/profile"
+                            ? "/warden/settings"
                             : roleKey === ROLES.HOD
                             ? "/hod/profile"
                             : "/staff/profile",
