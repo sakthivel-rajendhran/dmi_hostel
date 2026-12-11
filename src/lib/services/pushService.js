@@ -97,13 +97,24 @@ export async function getStatus() {
   }
 
   const localSub = await getCurrentSubscription();
+  const iosNeedsInstall =
+    typeof window !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent || "") ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) &&
+    !(
+      window.navigator.standalone === true ||
+      window.matchMedia?.("(display-mode: standalone)")?.matches
+    );
   return successResponse({
     supported: true,
+    requiresInstallation: iosNeedsInstall,
     permission,
-    subscribed: Boolean(localSub && permission === "granted"),
-    hasCurrentDevice: Boolean(localSub && permission === "granted"),
+    subscribed: false,
+    hasCurrentDevice: false,
+    serverVerified: false,
     hasLocalBrowserSub: Boolean(localSub),
-    deviceCount: localSub ? 1 : 0,
+    deviceCount: 0,
     publicKey: ENV_VAPID_PUBLIC_KEY,
   });
 }
@@ -154,16 +165,53 @@ export async function subscribe() {
       }
     }
 
+    if (isIosInstallationRequired()) {
+      return errorResponse(
+        "INSTALLATION_REQUIRED",
+        "On iOS Safari, install this app to your Home Screen first (Share → Add to Home Screen) to enable push notifications."
+      );
+    }
+
     if (!publicKey) {
       return errorResponse("VAPID_MISSING", "Push notification server key is not configured.");
     }
 
+    const expectedKeyBytes = urlBase64ToUint8Array(publicKey);
     let pushSub = await reg.pushManager.getSubscription();
+
+    // If an existing browser subscription was created with a different VAPID key, rotate it cleanly
+    if (pushSub?.options?.applicationServerKey) {
+      const currentKeyBytes = new Uint8Array(pushSub.options.applicationServerKey);
+      const keysMatch =
+        currentKeyBytes.length === expectedKeyBytes.length &&
+        currentKeyBytes.every((b, idx) => b === expectedKeyBytes[idx]);
+      if (!keysMatch) {
+        await pushSub.unsubscribe().catch(() => {});
+        pushSub = null;
+      }
+    }
+
     if (!pushSub) {
-      pushSub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
-      });
+      try {
+        pushSub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKeyBytes,
+        });
+      } catch (subErr) {
+        // Recover from InvalidStateError when browser holds a mismatched applicationServerKey
+        if (subErr?.name === "InvalidStateError") {
+          const existing = await reg.pushManager.getSubscription().catch(() => null);
+          if (existing) {
+            await existing.unsubscribe().catch(() => {});
+          }
+          pushSub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: expectedKeyBytes,
+          });
+        } else {
+          throw subErr;
+        }
+      }
     }
 
     const res = await fetch("/api/push/subscribe", {
@@ -190,6 +238,19 @@ export async function subscribe() {
   }
 }
 
+export function isIosInstallationRequired() {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isStandalone =
+    window.navigator.standalone === true ||
+    window.matchMedia?.("(display-mode: standalone)")?.matches === true;
+  return !isStandalone;
+}
+
 export async function unsubscribe() {
   if (!isSupported()) {
     return errorResponse("UNSUPPORTED", "Push notifications are not supported on this browser.");
@@ -199,15 +260,20 @@ export async function unsubscribe() {
     const localSub = await getCurrentSubscription();
     const endpoint = localSub?.endpoint || "";
 
-    await fetch("/api/push/unsubscribe", {
+    const res = await fetch("/api/push/unsubscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
       body: JSON.stringify({ endpoint }),
-    }).catch(() => {});
+    }).catch(() => null);
 
     if (localSub) {
       await localSub.unsubscribe().catch(() => {});
+    }
+
+    if (res && !res.ok) {
+      const json = await res.json().catch(() => ({}));
+      return errorResponse(json.code || "UNSUBSCRIBE_FAILED", json.message || "Failed to disable notifications on server.");
     }
 
     return successResponse({
@@ -222,6 +288,7 @@ export async function unsubscribe() {
 
 export const pushService = {
   isSupported,
+  isIosInstallationRequired,
   getPermission,
   getStatus,
   getCurrentSubscription,

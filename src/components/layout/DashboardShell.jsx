@@ -419,6 +419,14 @@ export function DashboardShell({ children }) {
                         icon: User,
                       },
                     ]
+                  : roleKey === ROLES.CORRESPONDENT
+                  ? [
+                      {
+                        label: "Settings",
+                        href: "/correspondent/settings",
+                        icon: Settings,
+                      },
+                    ]
                   : []
               }
               onLogout={handleLogout}

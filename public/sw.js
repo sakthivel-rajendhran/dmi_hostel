@@ -121,7 +121,7 @@ self.addEventListener("push", (event) => {
     body: "You have a new hostel notification.",
     icon: "/icons/icon-192x192.png",
     badge: "/icons/icon-192x192.png",
-    url: "/student/notifications",
+    url: "/",
     tag: "dmi-hostel-notification",
   };
 
@@ -147,8 +147,9 @@ self.addEventListener("push", (event) => {
     badge: payload.badge || "/icons/icon-192x192.png",
     tag: payload.tag || "dmi-hostel-notification",
     renotify: true,
+    vibrate: [100, 50, 100],
     data: {
-      url: payload.url || "/student/notifications",
+      url: sanitizeNotificationUrl(payload.url),
       passId: payload.passId || null,
       notificationId: payload.notificationId || null,
       type: payload.type || "info",
@@ -158,15 +159,33 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(payload.title, options));
 });
 
+// Sanitize notification navigation target to same-origin paths only
+function sanitizeNotificationUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return "/";
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return "/";
+}
+
 // Open relevant portal route when user clicks a push notification and mark read when available
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
-  const targetUrl = event.notification?.data?.url || "/student/notifications";
+  const targetUrl = sanitizeNotificationUrl(event.notification?.data?.url);
   const notificationId = event.notification?.data?.notificationId;
 
   const markReadPromise = notificationId
-    ? fetch(`/api/notifications/${encodeURIComponent(notificationId)}`, {
+    ? fetch(`/api/notifications/${encodeURIComponent(String(notificationId))}`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -181,7 +200,7 @@ self.addEventListener("notificationclick", (event) => {
         try {
           const clientUrl = new URL(client.url);
           if (clientUrl.origin === self.location.origin && "focus" in client) {
-            if ("navigate" in client && clientUrl.pathname + clientUrl.search !== targetUrl) {
+            if ("navigate" in client && `${clientUrl.pathname}${clientUrl.search}` !== targetUrl) {
               client.navigate(targetUrl).catch(() => {});
             }
             return client.focus();

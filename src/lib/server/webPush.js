@@ -47,7 +47,27 @@ export function hashEndpoint(endpoint) {
 export function isValidPushEndpoint(endpoint) {
   try {
     const u = new URL(String(endpoint || "").trim());
-    return u.protocol === "https:" && Boolean(u.hostname);
+    if (u.protocol !== "https:" || !u.hostname) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "::1" ||
+      /^fe80:/i.test(host) ||
+      /^fc[0-9a-f]{2}:/i.test(host) ||
+      /^fd[0-9a-f]{2}:/i.test(host) ||
+      /^0\./.test(host) ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }

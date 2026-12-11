@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/Skeleton.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
+import { PwaInstallCard } from "@/components/common/PwaInstallCard.jsx";
 import { useAuth } from "@/hooks/use-auth.js";
 import { updateSessionUser } from "@/lib/services/authService.js";
 
@@ -391,6 +392,7 @@ export default function WardenSettingsPage() {
       </Card>
 
       <PushNotificationCard compact />
+      <PwaInstallCard compact />
 
       <Card className="p-4 sm:p-5 flex items-center justify-between gap-4" data-testid="warden-settings-signout-card">
         <div>

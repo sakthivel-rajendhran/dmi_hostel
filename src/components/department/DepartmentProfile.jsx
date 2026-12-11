@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Skeleton } from "@/components/ui/Skeleton.jsx";
 import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
+import { PwaInstallCard } from "@/components/common/PwaInstallCard.jsx";
 import { useAuth } from "@/hooks/use-auth.js";
 import { useStaffProfile, useUpdateStaffProfile } from "@/hooks/queries/useDepartment.js";
 import { cn } from "@/lib/utils/cn.js";
@@ -554,6 +555,7 @@ export function DepartmentProfile({ role = "staff" }) {
       </Card>
 
       <PushNotificationCard compact />
+      <PwaInstallCard compact />
     </div>
   );
 }

@@ -1,177 +1,317 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/Button.jsx";
-import { pushService } from "@/lib/services/pushService.js";
-import { cn } from "@/lib/utils/cn.js";
+import React, { useCallback, useEffect, useState } from "react";
+import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, RefreshCw, Smartphone, Info } from "lucide-react";
+import { pushService } from "@/lib/services/pushService";
 
-export function PushNotificationCard({ compact = false, className = "" }) {
+function getPlatformPermissionHelp() {
+  if (typeof navigator === "undefined") {
+    return "Open your browser site settings and allow Notifications for this site.";
+  }
+  const ua = navigator.userAgent || "";
+  if (/iPad|iPhone|iPod/.test(ua)) {
+    return "On iPhone/iPad: open Settings → Notifications (or Safari → Website Settings) for this installed app and turn Allow Notifications ON, then tap Re-check Status.";
+  }
+  if (/Android/i.test(ua)) {
+    return "On Android Chrome: tap the lock/tune icon in the address bar (or Chrome Settings → Site settings → Notifications), allow notifications for this site, then tap Re-check Status.";
+  }
+  return "In your browser address bar, click the site settings/lock icon, change Notifications to Allow, then tap Re-check Status.";
+}
+
+export function PushNotificationCard({ compact = false }) {
   const [loading, setLoading] = useState(true);
-  const [acting, setActing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({
     supported: true,
+    requiresInstallation: false,
     permission: "default",
     subscribed: false,
     hasCurrentDevice: false,
     deviceCount: 0,
+    serverVerified: true,
   });
+  const [subscribeFailed, setSubscribeFailed] = useState(false);
+  const [feedback, setFeedback] = useState(null);
 
-  const refreshStatus = useCallback(async (withSpinner = false) => {
-    if (withSpinner) {
-      setLoading(true);
-    }
+  const fetchStatus = useCallback(async () => {
     try {
-      const res = await pushService.getStatus();
-      if (res.ok && res.data) {
-        setStatus(res.data);
+      const iosNeedsInstall = pushService.isIosInstallationRequired();
+      if (iosNeedsInstall) {
+        return {
+          supported: false,
+          requiresInstallation: true,
+          permission: "default",
+          subscribed: false,
+          hasCurrentDevice: false,
+          deviceCount: 0,
+          serverVerified: true,
+        };
       }
-    } finally {
-      setLoading(false);
+
+      const res = await pushService.getStatus();
+      if (res?.ok && res.data) {
+        return {
+          supported: res.data.supported !== false,
+          requiresInstallation: Boolean(res.data.requiresInstallation),
+          permission: res.data.permission || "default",
+          subscribed: Boolean(res.data.subscribed),
+          hasCurrentDevice: Boolean(res.data.hasCurrentDevice),
+          deviceCount: Number(res.data.deviceCount || 0),
+          serverVerified: res.data.serverVerified !== false,
+        };
+      }
+      return null;
+    } catch {
+      return null;
     }
   }, []);
 
+  const loadStatus = useCallback(async () => {
+    setLoading(true);
+    const next = await fetchStatus();
+    if (next) setStatus(next);
+    setLoading(false);
+  }, [fetchStatus]);
+
   useEffect(() => {
-    let active = true;
-    pushService.getStatus().then((res) => {
-      if (!active) return;
-      if (res.ok && res.data) {
-        setStatus(res.data);
-      }
+    let mounted = true;
+    fetchStatus().then((next) => {
+      if (!mounted) return;
+      if (next) setStatus(next);
       setLoading(false);
     });
     return () => {
-      active = false;
+      mounted = false;
     };
-  }, []);
+  }, [fetchStatus]);
 
   const handleEnable = async () => {
-    setActing(true);
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    setSubscribeFailed(false);
+
     try {
       const res = await pushService.subscribe();
-      if (res.ok) {
-        toast.success("Background notifications enabled on this device!");
-        await refreshStatus();
+      if (res?.ok) {
+        setFeedback({
+          type: "success",
+          text: "Push notifications are now active on this device.",
+        });
+        await loadStatus();
       } else {
-        toast.error(res.message || "Could not enable notifications.");
-        await refreshStatus();
+        const code = res?.code || "";
+        if (code !== "PERMISSION_DENIED" && code !== "PERMISSION_DISMISSED" && code !== "INSTALLATION_REQUIRED" && code !== "UNSUPPORTED") {
+          setSubscribeFailed(true);
+        }
+        setFeedback({
+          type: "error",
+          text: res?.message || "Failed to enable push notifications.",
+        });
+        await loadStatus();
       }
+    } catch (err) {
+      setSubscribeFailed(true);
+      setFeedback({
+        type: "error",
+        text: err?.message || "Failed to enable push notifications.",
+      });
     } finally {
-      setActing(false);
+      setBusy(false);
     }
   };
 
   const handleDisable = async () => {
-    setActing(true);
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    setSubscribeFailed(false);
+
     try {
       const res = await pushService.unsubscribe();
-      if (res.ok) {
-        toast.success("Notifications disabled on this device.");
-        await refreshStatus();
+      if (res?.ok) {
+        setFeedback({
+          type: "info",
+          text: "Push notifications have been disabled for this device.",
+        });
       } else {
-        toast.error(res.message || "Could not disable notifications.");
+        setFeedback({
+          type: "error",
+          text: res?.message || "Could not disable notifications cleanly.",
+        });
       }
+      await loadStatus();
     } finally {
-      setActing(false);
+      setBusy(false);
     }
   };
 
   const isEnabledOnDevice =
-    status.supported && status.permission === "granted" && status.hasCurrentDevice;
-  const isBlocked = status.supported && status.permission === "denied";
+    status.supported &&
+    !status.requiresInstallation &&
+    status.permission === "granted" &&
+    status.hasCurrentDevice &&
+    status.subscribed;
+
+  const isDenied = status.supported && !status.requiresInstallation && status.permission === "denied";
+
+  let statusLabel = "Notifications Disabled";
+  let statusBadgeClass = "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/25";
+  let StatusIcon = Bell;
+
+  if (loading) {
+    statusLabel = "Checking Status...";
+    statusBadgeClass = "bg-slate-100 text-slate-600 border-slate-200";
+  } else if (status.requiresInstallation) {
+    statusLabel = "Installation Required";
+    statusBadgeClass = "bg-amber-50 text-amber-800 border-amber-200";
+    StatusIcon = Smartphone;
+  } else if (!status.supported) {
+    statusLabel = "Browser Not Supported";
+    statusBadgeClass = "bg-slate-100 text-slate-600 border-slate-200";
+    StatusIcon = BellOff;
+  } else if (subscribeFailed || status.serverVerified === false) {
+    statusLabel = "Subscription Failed";
+    statusBadgeClass = "bg-rose-50 text-rose-700 border-rose-200";
+    StatusIcon = AlertTriangle;
+  } else if (isEnabledOnDevice) {
+    statusLabel = "Notifications Enabled";
+    statusBadgeClass = "bg-emerald-50 text-emerald-700 border-emerald-200";
+    StatusIcon = CheckCircle2;
+  } else if (status.permission === "default" || isDenied) {
+    statusLabel = "Permission Required";
+    statusBadgeClass = isDenied
+      ? "bg-rose-50 text-rose-700 border-rose-200"
+      : "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/30";
+    StatusIcon = isDenied ? AlertTriangle : BellRing;
+  }
 
   return (
     <div
-      data-testid="push-notification-card"
-      className={cn(
-        "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3",
-        compact ? "p-3.5 sm:p-4" : "sm:rounded-3xl p-4 sm:p-6",
-        className
-      )}
+      className={`rounded-2xl border border-[#3446a5]/15 bg-white shadow-sm ${
+        compact ? "p-4 sm:p-5" : "p-5 sm:p-6"
+      }`}
     >
-      <div className="flex items-start gap-3 min-w-0">
-        <div
-          className={cn(
-            "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5",
-            isEnabledOnDevice
-              ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400"
-              : isBlocked
-              ? "bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400"
-              : "bg-indigo-50 text-primary dark:bg-indigo-950/50 dark:text-indigo-400"
-          )}
-        >
-          {loading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : isEnabledOnDevice ? (
-            <BellRing className="w-4 h-4" />
-          ) : isBlocked ? (
-            <BellOff className="w-4 h-4" />
-          ) : (
-            <Bell className="w-4 h-4" />
-          )}
-        </div>
-
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white">
-              Background Push Notifications
-            </h3>
-            {!loading && isEnabledOnDevice && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <CheckCircle2 className="w-3 h-3" />
-                Active on This Device
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#f6f0df] text-[#3446a5] border border-[#3446a5]/15">
+            <StatusIcon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold text-slate-900">Push Notifications</h3>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isEnabledOnDevice
+                      ? "bg-emerald-500"
+                      : isDenied || subscribeFailed
+                      ? "bg-rose-500"
+                      : status.requiresInstallation
+                      ? "bg-amber-500"
+                      : "bg-[#3446a5]"
+                  }`}
+                />
+                {statusLabel}
               </span>
-            )}
-            {!loading && isBlocked && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
-                <AlertTriangle className="w-3 h-3" />
-                Blocked in Browser
-              </span>
+            </div>
+            <p className="mt-1 text-sm text-slate-600">
+              Receive important hostel updates and notifications directly on your device.
+            </p>
+            {isEnabledOnDevice && status.deviceCount > 0 && (
+              <p className="mt-1 text-xs font-medium text-emerald-700">
+                Active on this device ({status.deviceCount} active {status.deviceCount === 1 ? "device" : "devices"} registered).
+              </p>
             )}
           </div>
+        </div>
 
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {!status.supported
-              ? "Web push notifications are not supported by this browser."
-              : isBlocked
-              ? "Notifications are blocked in browser settings. Enable notification permissions in site settings, then click Retry."
-              : isEnabledOnDevice
-              ? "You will receive pass updates, gate movement alerts, and warden circulars even when the app is closed."
-              : "Receive instant outpass approvals, rejections, gate exit/return alerts, and warden circulars even when the app is closed."}
-          </p>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {!loading && status.requiresInstallation ? (
+            <button
+              type="button"
+              onClick={loadStatus}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-4 py-2.5 text-sm font-semibold text-[#3446a5] transition hover:bg-[#efe6cc]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Re-check Status
+            </button>
+          ) : !loading && !status.supported ? null : isEnabledOnDevice ? (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={handleDisable}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <BellOff className="h-4 w-4" />
+              {busy ? "Disabling..." : "Disable Notifications"}
+            </button>
+          ) : isDenied ? (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={loadStatus}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-4 py-2.5 text-sm font-semibold text-[#3446a5] transition hover:bg-[#efe6cc] disabled:opacity-60"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Re-check Status
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={handleEnable}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#3446a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#2a398a] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <BellRing className="h-4 w-4" />
+              {busy ? "Enabling..." : "Enable Notifications"}
+            </button>
+          )}
         </div>
       </div>
 
-      {status.supported && !loading && (
-        <div className="flex items-center gap-2 shrink-0">
-          {isEnabledOnDevice ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleDisable}
-              loading={acting}
-              leftIcon={acting ? undefined : BellOff}
-              data-testid="disable-push-btn"
-              className="text-xs font-bold"
-            >
-              Disable Notifications
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={handleEnable}
-              loading={acting}
-              leftIcon={acting ? undefined : BellRing}
-              data-testid="enable-push-btn"
-              className="text-xs font-bold"
-            >
-              {isBlocked ? "Retry Permission" : "Enable Notifications"}
-            </Button>
-          )}
+      {!loading && status.requiresInstallation && (
+        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-[#f6f0df] p-3 text-xs text-slate-700">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#3446a5]" />
+          <div>
+            <span className="font-semibold text-slate-900">iOS Home Screen Installation Required:</span>{" "}
+            Tap the Safari <strong>Share</strong> button, choose <strong>Add to Home Screen</strong>, open the installed app from your Home Screen, and then tap <strong>Enable Notifications</strong>.
+          </div>
+        </div>
+      )}
+
+      {!loading && isDenied && (
+        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          <div>
+            <span className="font-semibold">Notifications are blocked by your browser.</span>{" "}
+            {getPlatformPermissionHelp()}
+          </div>
+        </div>
+      )}
+
+      {!loading && !status.supported && !status.requiresInstallation && (
+        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+          <span>
+            Web Push notifications are not supported in this browser. Please use Chrome, Edge, Firefox, or Safari (16.4+ installed to Home Screen).
+          </span>
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
+            feedback.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : feedback.type === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-[#3446a5]/20 bg-[#f6f0df] text-[#3446a5]"
+          }`}
+        >
+          {feedback.text}
         </div>
       )}
     </div>

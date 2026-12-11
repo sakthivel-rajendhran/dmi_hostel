@@ -37,6 +37,7 @@ import { studentProfileSchema } from "@/lib/validators.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Modal } from "@/components/ui/Modal.jsx";
 import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
+import { PwaInstallCard } from "@/components/common/PwaInstallCard.jsx";
 import { validatePhotoFile } from "@/lib/utils/image.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 import { cn } from "@/lib/utils/cn.js";
@@ -1317,9 +1318,10 @@ export default function StudentProfilePage() {
       </div>
 
       {/* ========================================================= */}
-      {/* 4. BACKGROUND PUSH NOTIFICATIONS                          */}
+      {/* 4. BACKGROUND PUSH NOTIFICATIONS & INSTALL APP            */}
       {/* ========================================================= */}
       <PushNotificationCard />
+      <PwaInstallCard />
 
       {/* ========================================================= */}
       {/* 5. ACCOUNT SESSION & SIGN OUT BUTTON                      */}
