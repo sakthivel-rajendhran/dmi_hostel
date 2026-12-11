@@ -253,7 +253,7 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
     body: String(payload.body || payload.message || "").slice(0, 220),
     icon: payload.icon || "/icons/icon-192x192.png",
     badge: payload.badge || "/icons/icon-192x192.png",
-    url: payload.url || "/student/notifications",
+    url: payload.url || "/",
     tag: payload.tag || payload.type || "dmi-hostel-notification",
     passId: payload.passId || null,
     notificationId: payload.notificationId || null,
@@ -273,7 +273,11 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
             endpoint: row.endpoint,
             keys: { p256dh: row.p256dh, auth: row.auth },
           },
-          serializedPayload
+          serializedPayload,
+          {
+            TTL: 86400,
+            urgency: "high",
+          }
         );
         sent += 1;
         await query(
@@ -384,7 +388,8 @@ export async function processPushOutboxBatch(limit = 25) {
       try {
         await sendNotification(
           { endpoint: item.endpoint, keys: { p256dh: item.p256dh, auth: item.auth } },
-          item.payload_json
+          item.payload_json,
+          { TTL: 86400, urgency: "high" }
         );
         sent += 1;
         await query(`UPDATE push_delivery_outbox SET status = 'sent' WHERE id = ?`, [item.id]).catch(() => {});

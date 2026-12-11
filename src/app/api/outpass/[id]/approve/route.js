@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import crypto from "crypto";
 import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
@@ -214,13 +214,16 @@ export async function POST(request, context) {
         eventKey: `STAFF_RECOMMEND:${currentPass.id}:STUDENT`,
       });
 
-      await sendPushToUser(currentPass.student_id, {
-        title: "Pass Recommended by Staff",
-        body: "Your Home Pass has been recommended by staff and forwarded to the Head of Department (HOD).",
-        type: "pass_recommended",
-        passId: currentPass.id,
-        url: `/student/passes/${currentPass.id}`,
-      });
+      const staffPushTasks = [
+        sendPushToUser(currentPass.student_id, {
+          title: "Pass Recommended by Staff",
+          body: "Your Home Pass has been recommended by staff and forwarded to the Head of Department (HOD).",
+          type: "pass_recommended",
+          passId: currentPass.id,
+          url: `/student/passes/${currentPass.id}`,
+          eventKey: `STAFF_RECOMMEND:${currentPass.id}:STUDENT`,
+        }).catch(() => {}),
+      ];
 
       // HOD notification (idempotent)
       if (currentPass.assigned_hod_user_id) {
@@ -232,15 +235,21 @@ export async function POST(request, context) {
           passId: currentPass.id,
           eventKey: `STAFF_RECOMMEND:${currentPass.id}:HOD`,
         });
-        await sendPushToUser(currentPass.assigned_hod_user_id, {
-          title: "Home Pass Recommended by Staff",
-          body: `${currentPass.student_name} (${currentPass.department} - Year ${currentPass.year}) is awaiting HOD decision.`,
-          type: "pass_recommended",
-          passId: currentPass.id,
-          url: "/hod/requests",
-          eventKey: `STAFF_RECOMMEND:${currentPass.id}:HOD`,
-        }).catch(() => {});
+        staffPushTasks.push(
+          sendPushToUser(currentPass.assigned_hod_user_id, {
+            title: "Home Pass Recommended by Staff",
+            body: `${currentPass.student_name} (${currentPass.department} - Year ${currentPass.year}) is awaiting HOD decision.`,
+            type: "pass_recommended",
+            passId: currentPass.id,
+            url: "/hod/requests",
+            eventKey: `STAFF_RECOMMEND:${currentPass.id}:HOD`,
+          }).catch(() => {})
+        );
       }
+
+      after(async () => {
+        await Promise.allSettled(staffPushTasks);
+      });
 
       return NextResponse.json({
         ok: true,

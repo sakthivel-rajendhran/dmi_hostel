@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import crypto from "crypto";
 import { query, withTransaction } from "@/lib/db/mysql.js";
 import { resolveHomeOutpassReviewers } from "@/lib/services/reviewerAssignmentService.js";
@@ -423,14 +423,16 @@ export async function POST(request) {
         passId,
         eventKey: `HOLIDAY_APPROVE:${passId}:STUDENT`,
       });
-      sendPushToUser(stuId, {
-        title: `Holiday Home Pass Approved (${txResult.passNumber})`,
-        body: `Your Home Pass to ${body.destination} was automatically approved. Gate Pass ${txResult.passNumber} is ready.`,
-        type: "pass_approved",
-        passId,
-        url: `/student/passes/${passId}`,
-        eventKey: `HOLIDAY_APPROVE:${passId}:STUDENT`,
-      }).catch(() => {});
+      after(async () => {
+        await sendPushToUser(stuId, {
+          title: `Holiday Home Pass Approved (${txResult.passNumber})`,
+          body: `Your Home Pass to ${body.destination} was automatically approved. Gate Pass ${txResult.passNumber} is ready.`,
+          type: "pass_approved",
+          passId,
+          url: `/student/passes/${passId}`,
+          eventKey: `HOLIDAY_APPROVE:${passId}:STUDENT`,
+        }).catch(() => {});
+      });
 
       return NextResponse.json({
         ok: true,
@@ -558,6 +560,8 @@ export async function POST(request) {
       eventKey: `SUBMIT:${passId}:STUDENT`,
     });
 
+    const pushTasks = [];
+
     // Notify Assigned Staff Reviewer for Home Outpass
     if (isHome && assignedStaffUserId) {
       await insertNotificationIdempotent({
@@ -568,14 +572,16 @@ export async function POST(request) {
         passId,
         eventKey: `SUBMIT:${passId}:STAFF`,
       });
-      sendPushToUser(assignedStaffUserId, {
-        title: `New Home Outpass: ${studentName}`,
-        body: `${department} Year ${year} · To ${body.destination}`,
-        type: "pass_submitted",
-        passId,
-        url: "/staff/requests",
-        eventKey: `SUBMIT:${passId}:STAFF`,
-      }).catch(() => {});
+      pushTasks.push(
+        sendPushToUser(assignedStaffUserId, {
+          title: `New Home Outpass: ${studentName}`,
+          body: `${department} Year ${year} · To ${body.destination}`,
+          type: "pass_submitted",
+          passId,
+          url: "/staff/requests",
+          eventKey: `SUBMIT:${passId}:STAFF`,
+        }).catch(() => {})
+      );
     }
 
     // Notify Assigned HOD Reviewer for Home Outpass
@@ -588,14 +594,16 @@ export async function POST(request) {
         passId,
         eventKey: `SUBMIT:${passId}:HOD`,
       });
-      sendPushToUser(assignedHodUserId, {
-        title: `New Home Outpass: ${studentName}`,
-        body: `${department} Year ${year} · To ${body.destination}`,
-        type: "pass_submitted",
-        passId,
-        url: "/hod/requests",
-        eventKey: `SUBMIT:${passId}:HOD`,
-      }).catch(() => {});
+      pushTasks.push(
+        sendPushToUser(assignedHodUserId, {
+          title: `New Home Outpass: ${studentName}`,
+          body: `${department} Year ${year} · To ${body.destination}`,
+          type: "pass_submitted",
+          passId,
+          url: "/hod/requests",
+          eventKey: `SUBMIT:${passId}:HOD`,
+        }).catch(() => {})
+      );
     }
 
     // Notify appropriate Hostel Warden(s) immediately upon submission
@@ -614,18 +622,26 @@ export async function POST(request) {
           passId,
           eventKey: `SUBMIT:${passId}:WARDEN`,
         });
-        await sendPushToUser(wId, {
-          title: isEmergencyPass
-            ? `URGENT: Emergency Pass - ${studentName}`
-            : `New ${passType}: ${studentName}`,
-          body: `${department} Year ${year} · To ${body.destination}`,
-          type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
-          passId,
-          url: "/warden/approvals",
-          eventKey: `SUBMIT:${passId}:WARDEN:${wId}`,
-        }).catch(() => {});
+        pushTasks.push(
+          sendPushToUser(wId, {
+            title: isEmergencyPass
+              ? `URGENT: Emergency Pass - ${studentName}`
+              : `New ${passType}: ${studentName}`,
+            body: `${department} Year ${year} · To ${body.destination}`,
+            type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+            passId,
+            url: "/warden/approvals",
+            eventKey: `SUBMIT:${passId}:WARDEN:${wId}`,
+          }).catch(() => {})
+        );
       })
     );
+
+    if (pushTasks.length > 0) {
+      after(async () => {
+        await Promise.allSettled(pushTasks);
+      });
+    }
 
     const createdRecord = {
       id: passId,

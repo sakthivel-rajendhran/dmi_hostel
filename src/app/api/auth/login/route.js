@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import { verifyPassword } from "@/lib/auth/password.js";
 import { createUserSession, applySessionCookies } from "@/lib/auth/session.js";
@@ -215,7 +215,9 @@ export async function POST(request) {
         { status: 401 }
       );
     }
-    await clearFailedLogin(rateKey);
+    after(async () => {
+      await clearFailedLogin(rateKey);
+    });
 
     // Construct unified user session
     let parsedAssignedYears = null;

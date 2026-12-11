@@ -19,8 +19,9 @@ export function useDeptDashboard() {
       if (!res.ok) throw new Error(res.message || "Failed to load department dashboard");
       return res.data;
     },
-    refetchInterval: 15000,
-    staleTime: 10000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+    staleTime: 15000,
   });
 }
 
@@ -35,8 +36,9 @@ export function useDeptMovements() {
       if (!res.ok) throw new Error(res.message || "Failed to load movements");
       return res.data;
     },
-    refetchInterval: 15000,
-    staleTime: 10000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+    staleTime: 15000,
   });
 }
 

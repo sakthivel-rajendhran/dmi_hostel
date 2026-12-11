@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { getAuthenticatedWarden } from "@/lib/auth/wardenSession.js";
+import { createPerfTracker } from "@/lib/server/perfLogger.js";
 
 export async function GET(request) {
+  const perf = createPerfTracker("GET /api/warden/stats");
   try {
-    const auth = await getAuthenticatedWarden(request);
+    const auth = await perf.trackDb(() => getAuthenticatedWarden(request));
     if (auth.error) return auth.error;
 
     const hostelFilter =
@@ -21,9 +23,10 @@ export async function GET(request) {
     const complaintParams =
       auth.wardenScope === "BOYS" || auth.wardenScope === "GIRLS" ? [auth.wardenScope] : [];
 
-    const [summaryRows, recentPasses] = await Promise.all([
-      query(
-        `SELECT
+    const [summaryRows, recentPasses] = await perf.trackDb(() =>
+      Promise.all([
+        query(
+          `SELECT
           (SELECT COUNT(*) FROM students s WHERE 1=1 ${hostelFilter}) AS totalRegistered,
           (SELECT COALESCE(SUM(s.account_status = 'APPROVED' AND COALESCE(s.hostel_occupancy_status, 'ACTIVE') = 'ACTIVE'), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS activeApproved,
           (SELECT COALESCE(SUM(s.account_status IN ('PENDING_WARDEN', 'PENDING')), 0) FROM students s WHERE 1=1 ${hostelFilter}) AS pendingStudents,
@@ -59,10 +62,10 @@ export async function GET(request) {
           JOIN students s ON (s.student_id = o.student_id OR s.id = o.student_id)
           WHERE 1=1 ${hostelFilter}
         ) oAgg`,
-        complaintParams
-      ),
-      query(
-        `SELECT
+          complaintParams
+        ),
+        query(
+          `SELECT
           o.id, o.pass_number, o.type, o.status, o.destination, o.created_at, o.updated_at,
           s.name AS student_name, s.student_id
          FROM outpasses o
@@ -70,8 +73,9 @@ export async function GET(request) {
          WHERE 1=1 ${hostelFilter}
          ORDER BY o.updated_at DESC
          LIMIT 6`
-      ),
-    ]);
+        ),
+      ])
+    );
 
     const sAgg = summaryRows?.[0] || {};
     const oAgg = sAgg;
@@ -84,27 +88,29 @@ export async function GET(request) {
     const pendingLocalPasses = Number(oAgg.pendingLocalPasses || 0);
     const pendingHomePasses = Number(oAgg.pendingHomePasses || 0);
 
-    return NextResponse.json({
-      ok: true,
-      data: {
-        totalStudents,
-        campusIn,
-        campusOut,
-        complaints: Number(complaintsRows?.[0]?.c || 0),
-        totalRegistered: Number(sAgg.totalRegistered || 0),
-        approvedStudents: totalStudents,
-        pendingStudents: Number(sAgg.pendingStudents || 0),
-        rejectedStudents: Number(sAgg.rejectedStudents || 0),
-        allocatedStudents: Number(sAgg.allocatedStudents || 0),
-        pendingLocalPasses,
-        pendingHomePasses,
-        pendingPasses: pendingLocalPasses + pendingHomePasses,
-        homeOut: Number(outAgg.homeOut || 0),
-        studentsOutside: campusOut,
-        overdueStudents: Number(oAgg.overdueStudents || 0),
-        recentActivity: recentPasses || [],
-      },
-    });
+    return perf.finish(
+      NextResponse.json({
+        ok: true,
+        data: {
+          totalStudents,
+          campusIn,
+          campusOut,
+          complaints: Number(complaintsRows?.[0]?.c || 0),
+          totalRegistered: Number(sAgg.totalRegistered || 0),
+          approvedStudents: totalStudents,
+          pendingStudents: Number(sAgg.pendingStudents || 0),
+          rejectedStudents: Number(sAgg.rejectedStudents || 0),
+          allocatedStudents: Number(sAgg.allocatedStudents || 0),
+          pendingLocalPasses,
+          pendingHomePasses,
+          pendingPasses: pendingLocalPasses + pendingHomePasses,
+          homeOut: Number(outAgg.homeOut || 0),
+          studentsOutside: campusOut,
+          overdueStudents: Number(oAgg.overdueStudents || 0),
+          recentActivity: recentPasses || [],
+        },
+      })
+    );
   } catch (err) {
     console.error("[API warden stats] Error:", { code: err?.code, message: err?.message });
     return NextResponse.json(

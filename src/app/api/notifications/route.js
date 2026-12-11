@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { sendPushToAllStudents, sendPushToUser } from "@/lib/server/webPush.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
+import { createPerfTracker } from "@/lib/server/perfLogger.js";
 
 async function readSession(request) {
   const verification = await verifyServerSession(request);
@@ -9,8 +10,9 @@ async function readSession(request) {
 }
 
 export async function GET(request) {
+  const perf = createPerfTracker("GET /api/notifications");
   try {
-    const session = await readSession(request);
+    const session = await perf.trackDb(() => readSession(request));
     if (!session?.id || !session?.role) {
       return NextResponse.json(
         { ok: false, message: "Authentication required." },
@@ -52,7 +54,7 @@ export async function GET(request) {
       LIMIT 100
     `;
 
-    const rows = await query(sql, params);
+    const rows = await perf.trackDb(() => query(sql, params));
 
     const data = rows.map((r) => ({
       id: r.id,
@@ -69,7 +71,7 @@ export async function GET(request) {
       createdAt: r.created_at,
     }));
 
-    return NextResponse.json({ ok: true, data, total: data.length });
+    return perf.finish(NextResponse.json({ ok: true, data, total: data.length }));
   } catch (err) {
     console.error("[API notifications GET] Error:", err);
     return NextResponse.json(
@@ -111,20 +113,24 @@ export async function POST(request) {
     );
 
     if (userId === "all") {
-      await sendPushToAllStudents({
-        title,
-        body: message,
-        type,
-        passId,
-        url: "/student/notifications",
+      after(async () => {
+        await sendPushToAllStudents({
+          title,
+          body: message,
+          type,
+          passId,
+          url: "/student/notifications",
+        }).catch(() => {});
       });
     } else {
-      await sendPushToUser(userId, {
-        title,
-        body: message,
-        type,
-        passId,
-        url: passId ? `/student/passes/${passId}` : "/student/notifications",
+      after(async () => {
+        await sendPushToUser(userId, {
+          title,
+          body: message,
+          type,
+          passId,
+          url: passId ? `/student/passes/${passId}` : "/",
+        }).catch(() => {});
       });
     }
 

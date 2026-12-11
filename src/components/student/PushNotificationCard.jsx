@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, RefreshCw, Smartphone, Info } from "lucide-react";
+import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, RefreshCw, Smartphone, Info, Bug, ChevronDown, ChevronUp } from "lucide-react";
 import { pushService } from "@/lib/services/pushService";
+import { useAuth } from "@/hooks/use-auth.js";
 
 function getPlatformPermissionHelp() {
   if (typeof navigator === "undefined") {
@@ -19,6 +20,7 @@ function getPlatformPermissionHelp() {
 }
 
 export function PushNotificationCard({ compact = false }) {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({
@@ -32,6 +34,11 @@ export function PushNotificationCard({ compact = false }) {
   });
   const [subscribeFailed, setSubscribeFailed] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [diagnostics, setDiagnostics] = useState(null);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [canShowDiagnostics, setCanShowDiagnostics] = useState(
+    process.env.NODE_ENV !== "production"
+  );
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -48,19 +55,23 @@ export function PushNotificationCard({ compact = false }) {
         };
       }
 
-      const res = await pushService.getStatus();
-      if (res?.ok && res.data) {
-        return {
-          supported: res.data.supported !== false,
-          requiresInstallation: Boolean(res.data.requiresInstallation),
-          permission: res.data.permission || "default",
-          subscribed: Boolean(res.data.subscribed),
-          hasCurrentDevice: Boolean(res.data.hasCurrentDevice),
-          deviceCount: Number(res.data.deviceCount || 0),
-          serverVerified: res.data.serverVerified !== false,
-        };
-      }
-      return null;
+      const [res, diag] = await Promise.all([
+        pushService.getStatus(),
+        pushService.getDiagnostics(),
+      ]);
+      const nextStatus =
+        res?.ok && res.data
+          ? {
+              supported: res.data.supported !== false,
+              requiresInstallation: Boolean(res.data.requiresInstallation),
+              permission: res.data.permission || "default",
+              subscribed: Boolean(res.data.subscribed),
+              hasCurrentDevice: Boolean(res.data.hasCurrentDevice),
+              deviceCount: Number(res.data.deviceCount || 0),
+              serverVerified: res.data.serverVerified !== false,
+            }
+          : null;
+      return { status: nextStatus, diag: diag || null };
     } catch {
       return null;
     }
@@ -68,16 +79,27 @@ export function PushNotificationCard({ compact = false }) {
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
-    const next = await fetchStatus();
-    if (next) setStatus(next);
+    const result = await fetchStatus();
+    if (result?.diag) setDiagnostics(result.diag);
+    if (result?.status) setStatus(result.status);
     setLoading(false);
   }, [fetchStatus]);
 
   useEffect(() => {
     let mounted = true;
-    fetchStatus().then((next) => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const hasFlag = params.get("pushDebug") === "1" || window.localStorage?.getItem("dmi_push_debug") === "1";
+      if (hasFlag) {
+        Promise.resolve().then(() => {
+          if (mounted) setCanShowDiagnostics(true);
+        });
+      }
+    }
+    fetchStatus().then((result) => {
       if (!mounted) return;
-      if (next) setStatus(next);
+      if (result?.diag) setDiagnostics(result.diag);
+      if (result?.status) setStatus(result.status);
       setLoading(false);
     });
     return () => {
@@ -312,6 +334,71 @@ export function PushNotificationCard({ compact = false }) {
           }`}
         >
           {feedback.text}
+        </div>
+      )}
+
+      {canShowDiagnostics && diagnostics && (
+        <div className="mt-3 rounded-xl border border-[#3446a5]/20 bg-[#f6f0df]/60 p-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowDiagnostics((prev) => !prev)}
+            className="flex w-full items-center justify-between font-semibold text-[#3446a5]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Bug className="h-3.5 w-3.5" />
+              Developer Push Diagnostics
+            </span>
+            {showDiagnostics ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+
+          {showDiagnostics && (
+            <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-[#3446a5]/15 pt-2.5 sm:grid-cols-2">
+              {[
+                ["Notification API", diagnostics.notificationSupported ? "PASS" : "FAIL"],
+                ["Secure Context (HTTPS)", diagnostics.secureContext ? "PASS" : "FAIL"],
+                ["PushManager API", diagnostics.pushManagerSupported ? "PASS" : "FAIL"],
+                [
+                  "Permission State",
+                  diagnostics.permission === "granted"
+                    ? "PASS (granted)"
+                    : diagnostics.permission === "denied"
+                    ? "FAIL (denied)"
+                    : `WAITING (${diagnostics.permission})`,
+                ],
+                ["SW Registered", diagnostics.swRegistered ? `PASS (${diagnostics.swScope || "/"})` : "FAIL"],
+                ["SW Active / Controller", diagnostics.swActive ? (diagnostics.swController ? "PASS" : "WAITING (no controller)") : "FAIL"],
+                ["Browser Subscription", diagnostics.hasLocalBrowserSub ? "PASS" : "WAITING"],
+                ["Backend Verified", status.hasCurrentDevice && status.serverVerified ? "PASS" : "WAITING"],
+                ["Authenticated Role", user?.role ? `PASS (${user.role})` : "WAITING"],
+                [
+                  "Last Attempt",
+                  `${diagnostics.lastAttempt?.status || "WAITING"}${
+                    diagnostics.lastAttempt?.code ? ` (${diagnostics.lastAttempt.code})` : ""
+                  }`,
+                ],
+              ].map(([label, val]) => {
+                const isPass = val.startsWith("PASS");
+                const isFail = val.startsWith("FAIL");
+                return (
+                  <div key={label} className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5">
+                    <span className="text-slate-600">{label}</span>
+                    <span
+                      className={`font-semibold ${
+                        isPass ? "text-emerald-700" : isFail ? "text-rose-700" : "text-amber-700"
+                      }`}
+                    >
+                      {val}
+                    </span>
+                  </div>
+                );
+              })}
+              {diagnostics.lastAttempt?.message && (
+                <div className="sm:col-span-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600">
+                  Last detail: {diagnostics.lastAttempt.message}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

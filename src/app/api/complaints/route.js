@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import {
   getAuthenticatedWarden,
@@ -357,6 +357,7 @@ export async function POST(request) {
         ? [assignedWarden.id]
         : [];
 
+      const pushTasks = [];
       await Promise.all(
         recipients.map(async (wId) => {
           const notifTitle =
@@ -372,14 +373,22 @@ export async function POST(request) {
             passId: complaintId,
             eventKey: `COMPLAINT_SUBMIT:${complaintId}`,
           });
-          await sendPushToUser(wId, {
-            title: notifTitle,
-            body: notifMsg,
-            type: "complaint_submitted",
-            url: `/warden/complaints?id=${complaintId}`,
-          });
+          pushTasks.push(
+            sendPushToUser(wId, {
+              title: notifTitle,
+              body: notifMsg,
+              type: "complaint_submitted",
+              url: `/warden/complaints?id=${complaintId}`,
+              eventKey: `COMPLAINT_SUBMIT:${complaintId}:${wId}`,
+            }).catch(() => {})
+          );
         })
       );
+      if (pushTasks.length > 0) {
+        after(async () => {
+          await Promise.allSettled(pushTasks);
+        });
+      }
     }
 
     const createdRows = await query(

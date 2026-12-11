@@ -29,6 +29,16 @@ export async function register() {
       }
     }, 15000);
 
+    const TWO_MINUTES = 2 * 60 * 1000;
+    setInterval(async () => {
+      try {
+        const { processPushOutboxBatch } = await import("@/lib/server/webPush.js");
+        await processPushOutboxBatch(25);
+      } catch {
+        // non-fatal background retry tick
+      }
+    }, TWO_MINUTES);
+
     const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
     setInterval(async () => {
       try {

@@ -7,6 +7,20 @@ import { successResponse, errorResponse } from "./base.js";
 
 const ENV_VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
 
+let lastDiagnosticAttempt = {
+  status: "WAITING",
+  code: null,
+  message: "No subscription attempt yet in this session.",
+  permissionBefore: null,
+  permissionAfter: null,
+  timestamp: null,
+};
+
+export function isSecureOrigin() {
+  if (typeof window === "undefined") return false;
+  return Boolean(window.isSecureContext);
+}
+
 export function isSupported() {
   if (typeof window === "undefined") return false;
   return (
@@ -39,10 +53,24 @@ async function getServiceWorkerRegistration() {
 
   let reg = await navigator.serviceWorker.getRegistration("/");
   if (!reg) {
-    reg = await navigator.serviceWorker.register("/sw.js");
+    reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   }
-  await navigator.serviceWorker.ready;
-  return reg;
+
+  if (reg.waiting) {
+    reg.waiting.postMessage({ type: "SKIP_WAITING" });
+  }
+
+  const readyReg = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_, reject) =>
+      setTimeout(
+        () => reject(new Error("Service Worker did not activate within 10s. Open the production HTTPS build and reload.")),
+        10000
+      )
+    ),
+  ]);
+
+  return readyReg || reg;
 }
 
 export async function getCurrentSubscription() {
@@ -133,12 +161,41 @@ export async function requestPermission() {
 }
 
 export async function subscribe() {
+  if (!isSecureOrigin()) {
+    lastDiagnosticAttempt = {
+      status: "FAIL",
+      code: "INSECURE_CONTEXT",
+      message: "Push notifications require HTTPS (or localhost).",
+      permissionBefore: getPermission(),
+      permissionAfter: getPermission(),
+      timestamp: new Date().toISOString(),
+    };
+    return errorResponse("INSECURE_CONTEXT", "Push notifications require a secure HTTPS connection.");
+  }
+
   if (!isSupported()) {
+    lastDiagnosticAttempt = {
+      status: "FAIL",
+      code: "UNSUPPORTED",
+      message: "Notification, ServiceWorker, or PushManager API missing.",
+      permissionBefore: "unsupported",
+      permissionAfter: "unsupported",
+      timestamp: new Date().toISOString(),
+    };
     return errorResponse("UNSUPPORTED", "Push notifications are not supported on this device/browser.");
   }
 
-  let permission = Notification.permission;
+  const permissionBefore = Notification.permission;
+  let permission = permissionBefore;
   if (permission === "denied") {
+    lastDiagnosticAttempt = {
+      status: "FAIL",
+      code: "PERMISSION_DENIED",
+      message: "Browser permission is already denied.",
+      permissionBefore,
+      permissionAfter: permission,
+      timestamp: new Date().toISOString(),
+    };
     return errorResponse(
       "PERMISSION_DENIED",
       "Notifications are blocked in your browser settings. Please allow notifications for this site to receive alerts."
@@ -149,7 +206,21 @@ export async function subscribe() {
     const req = await Notification.requestPermission();
     permission = req;
     if (permission !== "granted") {
-      return errorResponse("PERMISSION_DENIED", "Notification permission was not granted.");
+      const code = permission === "denied" ? "PERMISSION_DENIED" : "PERMISSION_DISMISSED";
+      lastDiagnosticAttempt = {
+        status: "FAIL",
+        code,
+        message: permission === "denied" ? "User denied notification permission." : "User dismissed permission prompt.",
+        permissionBefore,
+        permissionAfter: permission,
+        timestamp: new Date().toISOString(),
+      };
+      return errorResponse(
+        code,
+        permission === "denied"
+          ? "Notification permission was denied. Enable it in browser site settings."
+          : "Notification permission prompt was dismissed. Tap Enable Notifications to try again."
+      );
     }
   }
 
@@ -223,8 +294,25 @@ export async function subscribe() {
 
     const json = await res.json();
     if (!res.ok || !json.ok) {
+      lastDiagnosticAttempt = {
+        status: "FAIL",
+        code: json.code || "SUBSCRIBE_FAILED",
+        message: json.message || "Backend rejected subscription.",
+        permissionBefore,
+        permissionAfter: permission,
+        timestamp: new Date().toISOString(),
+      };
       return errorResponse(json.code || "SUBSCRIBE_FAILED", json.message || "Failed to register notification subscription.");
     }
+
+    lastDiagnosticAttempt = {
+      status: "PASS",
+      code: "SUBSCRIBED",
+      message: "Browser subscription saved and verified on backend.",
+      permissionBefore,
+      permissionAfter: permission,
+      timestamp: new Date().toISOString(),
+    };
 
     return successResponse({
       subscribed: true,
@@ -234,6 +322,14 @@ export async function subscribe() {
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
+    lastDiagnosticAttempt = {
+      status: "FAIL",
+      code: "SUBSCRIBE_ERROR",
+      message: err?.message || "Could not enable push notifications.",
+      permissionBefore,
+      permissionAfter: permission,
+      timestamp: new Date().toISOString(),
+    };
     return errorResponse("SUBSCRIBE_ERROR", err.message || "Could not enable push notifications.");
   }
 }
@@ -286,11 +382,62 @@ export async function unsubscribe() {
   }
 }
 
+export async function getDiagnostics() {
+  const secureContext = isSecureOrigin();
+  const notificationSupported = typeof window !== "undefined" && "Notification" in window;
+  const swSupported = typeof navigator !== "undefined" && "serviceWorker" in navigator;
+  const pushManagerSupported = typeof window !== "undefined" && "PushManager" in window;
+  const permission = notificationSupported ? Notification.permission : "unsupported";
+
+  let swRegistered = false;
+  let swActive = false;
+  let swWaiting = false;
+  let swController = false;
+  let swScope = null;
+  let hasLocalBrowserSub = false;
+
+  if (swSupported) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      if (reg) {
+        swRegistered = true;
+        swActive = Boolean(reg.active);
+        swWaiting = Boolean(reg.waiting);
+        swScope = reg.scope ? new URL(reg.scope).pathname : "/";
+        if (pushManagerSupported) {
+          const sub = await reg.pushManager.getSubscription().catch(() => null);
+          hasLocalBrowserSub = Boolean(sub);
+        }
+      }
+      swController = Boolean(navigator.serviceWorker.controller);
+    } catch {
+      // ignore SW inspection error
+    }
+  }
+
+  return {
+    secureContext,
+    notificationSupported,
+    swSupported,
+    pushManagerSupported,
+    permission,
+    swRegistered,
+    swActive,
+    swWaiting,
+    swController,
+    swScope,
+    hasLocalBrowserSub,
+    lastAttempt: lastDiagnosticAttempt,
+  };
+}
+
 export const pushService = {
   isSupported,
+  isSecureOrigin,
   isIosInstallationRequired,
   getPermission,
   getStatus,
+  getDiagnostics,
   getCurrentSubscription,
   requestPermission,
   subscribe,
