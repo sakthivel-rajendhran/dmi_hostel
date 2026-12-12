@@ -7,77 +7,111 @@ import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import {
   Printer,
-  RefreshCw,
   ExternalLink,
+  Download,
+  ShieldCheck,
   MapPin,
 } from "lucide-react";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 import { gateService } from "@/lib/services/gateService.js";
-import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog.jsx";
+import { PageHeader } from "@/components/ui/PageHeader.jsx";
+import { Card } from "@/components/ui/Card.jsx";
 
 export default function WardenGateQrPage() {
-  const gates = WORKFLOW_CONFIG.gates || [{ id: "MAIN", name: "Main Campus Gate", lat: 12.845, lng: 79.95 }];
-  const [selectedGateId, setSelectedGateId] = useState(gates[0]?.id || "MAIN");
+  const gates = WORKFLOW_CONFIG.gates || [
+    { id: "MAIN", name: "Main Campus Gate", lat: 12.845, lng: 79.95 },
+  ];
+  const [selectedGateId] = useState(gates[0]?.id || "MAIN");
   const [gateQrData, setGateQrData] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isRotateModalOpen, setIsRotateModalOpen] = useState(false);
-  const [isRotating, setIsRotating] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
-  // Fetch active Gate QR
-  const loadGateQr = async (gateId) => {
-    setIsLoading(true);
-    try {
-      const res = await gateService.getGateQr(gateId);
-      if (res.ok) {
-        setGateQrData(res.data);
-      } else {
-        toast.error("Failed to load gate QR token.");
-      }
-    } catch (err) {
-      toast.error("Error loading gate QR.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const selectedGate = gates.find((g) => g.id === selectedGateId) || gates[0];
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      void loadGateQr(selectedGateId);
-    }, 0);
-    return () => clearTimeout(t);
+    let mounted = true;
+    gateService
+      .getGateQr(selectedGateId)
+      .then((res) => {
+        if (!mounted) return;
+        if (res.ok) {
+          setGateQrData(res.data);
+        } else {
+          toast.error("Failed to load gate QR code.");
+        }
+      })
+      .catch(() => {
+        if (mounted) toast.error("Error loading gate QR code.");
+      });
+    return () => {
+      mounted = false;
+    };
   }, [selectedGateId]);
 
-  // Handle immediate manual rotation
-  const handleConfirmRotate = async () => {
-    setIsRotating(true);
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    const toastId = toast.loading("Generating Gate QR Poster PDF...");
     try {
-      const res = await gateService.rotateGateQr(selectedGateId);
-      if (res.ok) {
-        setGateQrData(res.data);
-        setIsRotateModalOpen(false);
-        toast.success("Gate QR successfully rotated!");
-      } else {
-        toast.error(res.message || "Failed to rotate Gate QR.");
+      const res = await fetch(
+        `/api/warden/gate-qr/pdf?gate=${encodeURIComponent(selectedGateId)}`,
+        {
+          method: "GET",
+          credentials: "include",
+        }
+      );
+
+      if (res.status === 401 || res.status === 403) {
+        toast.error("Authentication failed. Please sign in as an authorized Warden.", {
+          id: toastId,
+        });
+        return;
       }
-    } catch (err) {
-      toast.error("Rotation failed.");
+
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok || !contentType.includes("application/pdf")) {
+        const errJson = contentType.includes("application/json")
+          ? await res.json().catch(() => ({}))
+          : {};
+        toast.error(errJson?.message || "Failed to generate PDF.", { id: toastId });
+        return;
+      }
+
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) {
+        toast.error("PDF generation returned an empty file.", { id: toastId });
+        return;
+      }
+
+      const pdfBlob = new Blob([blob], { type: "application/pdf" });
+      const disposition = res.headers.get("content-disposition") || "";
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || "DMI_College_Gate_QR_Poster.pdf";
+
+      const url = window.URL.createObjectURL(pdfBlob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1500);
+
+      toast.success("Gate QR Poster PDF downloaded.", { id: toastId });
+    } catch {
+      toast.error("Failed to download Gate QR Poster PDF.", { id: toastId });
     } finally {
-      setIsRotating(false);
+      setIsDownloadingPdf(false);
     }
   };
 
-  // Print poster
   const handlePrint = () => {
     window.print();
   };
 
-  const selectedGate = gates.find((g) => g.id === selectedGateId) || gates[0];
-
   return (
     <>
-      {/* Explicit Print Stylesheet for Guaranteed 1-Page A4 Landscape */}
       <style jsx global>{`
         @page {
           size: A4 landscape;
@@ -100,7 +134,6 @@ export default function WardenGateQrPage() {
             print-color-adjust: exact !important;
           }
 
-          /* Hide all non-printable shell and navigation elements */
           header,
           aside,
           nav,
@@ -109,7 +142,6 @@ export default function WardenGateQrPage() {
             display: none !important;
           }
 
-          /* Neutralize all parent layout wrappers so they don't cause extra pages */
           main,
           #__next,
           body > div {
@@ -125,7 +157,6 @@ export default function WardenGateQrPage() {
             background: #ffffff !important;
           }
 
-          /* Force poster container to fit exactly on ONE A4 landscape page */
           .gate-qr-print-wrapper {
             position: fixed !important;
             top: 0 !important;
@@ -195,112 +226,72 @@ export default function WardenGateQrPage() {
         }
       `}</style>
 
-      <div className="space-y-6 max-w-6xl mx-auto">
-        {/* SCREEN CONTROLS (Hidden during print) */}
-        <div className="print:hidden space-y-6">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                Gate QR Poster Management
-              </h1>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
-              <Link
-                href={`/gate?gate=${selectedGateId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex w-full sm:w-auto"
-              >
-                <Button variant="outline" size="md" leftIcon={ExternalLink} className="w-full sm:w-auto justify-center">
-                  Live Gate Display
-                </Button>
-              </Link>
-
-              <Button
-                variant="primary"
-                size="md"
-                leftIcon={Printer}
-                onClick={handlePrint}
-                className="w-full sm:w-auto justify-center"
-              >
-                Print A4 Landscape Poster
-              </Button>
-            </div>
-          </div>
-
-          {/* Gate Selector & Rotation Control Card */}
-          <Card className="p-5 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              {/* Gate Indicator / Selector */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 mr-1">
-                  Gate Checkpoint:
-                </span>
-                {gates.length > 1 ? (
-                  gates.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => setSelectedGateId(g.id)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                        selectedGateId === g.id
-                          ? "bg-primary text-white shadow-sm"
-                          : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                      }`}
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                      <span>{g.name}</span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-primary/10 text-primary border border-primary/20 flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>{gates[0]?.name || "Main Campus Gate"}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Quick stats & rotate button */}
-              <div className="flex items-center gap-3">
-                <div className="text-right text-xs">
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                    Active Token Status
-                  </span>
-                  <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse inline-block" />
-                    Cryptographically Signed (HMAC-SHA256)
-                  </span>
-                </div>
+      <div className="space-y-6 pb-8">
+        <div className="print:hidden">
+          <PageHeader
+            title="Gate QR Poster Management"
+            description="Permanent campus gate QR poster for student check-in and check-out."
+            action={
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                <Link
+                  href={`/gate?gate=${selectedGateId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-full sm:w-auto"
+                >
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leftIcon={ExternalLink}
+                    className="w-full sm:w-auto justify-center"
+                  >
+                    Live Gate Display
+                  </Button>
+                </Link>
 
                 <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  leftIcon={Download}
+                  isLoading={isDownloadingPdf}
+                  disabled={isDownloadingPdf || !gateQrData?.payload}
+                  onClick={handleDownloadPdf}
+                  className="w-full sm:w-auto justify-center"
+                >
+                  Download PDF
+                </Button>
+
+                <Button
+                  type="button"
                   variant="outline"
                   size="sm"
-                  leftIcon={RefreshCw}
-                  onClick={() => setIsRotateModalOpen(true)}
-                  className="text-xs font-bold text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800/80 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                  leftIcon={Printer}
+                  onClick={handlePrint}
+                  className="w-full sm:w-auto justify-center"
                 >
-                  Rotate Token
+                  Print Poster
                 </Button>
               </div>
-            </div>
-          </Card>
+            }
+          />
         </div>
 
-        {/* ==============================================================
-            A4 LANDSCAPE PRINTABLE POSTER CONTAINER
-            EXACTLY ONE PAGE IN PRINT:
-            1. Official College Logo centered at the top
-            2. DMI COLLEGE OF ENGINEERING prominently displayed
-            3. One Large, Clearly Scannable Main Gate QR Code
-            NOTHING ELSE!
-            ============================================================== */}
+        <div className="print:hidden flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+            <MapPin className="h-3.5 w-3.5" />
+            {selectedGate?.name || "Main Campus Gate"}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1 font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {gateQrData?.payload ? "Permanent Gate QR Active" : "Loading QR..."}
+          </span>
+        </div>
+
+        {/* Printable / Preview Gate QR Poster Card */}
         <div className="gate-qr-print-wrapper">
-          <div className="gate-qr-poster bg-white text-slate-900 rounded-3xl p-8 sm:p-12 border-2 border-slate-200 shadow-xl max-w-2xl mx-auto flex flex-col items-center justify-center text-center">
-            
-            {/* 1. Official College Logo */}
-            <div className="relative w-20 h-20 sm:w-24 sm:h-24 mb-3 shrink-0">
+          <Card className="gate-qr-poster max-w-2xl mx-auto p-6 sm:p-10 flex flex-col items-center justify-center text-center">
+            <div className="relative w-16 h-16 sm:w-20 sm:h-20 mb-3 shrink-0">
               <Image
                 src="/images/dmi-foundations-logo.png"
                 alt="DMI College Logo"
@@ -310,43 +301,31 @@ export default function WardenGateQrPage() {
               />
             </div>
 
-            {/* 2. Prominent College Name */}
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black uppercase tracking-tight text-slate-950 leading-tight mb-8">
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-black uppercase tracking-tight text-slate-900 dark:text-slate-100 leading-tight mb-2">
               DMI COLLEGE OF ENGINEERING
             </h1>
 
-            {/* 3. One Large, Scannable Main Gate QR Code */}
-            <div className="bg-white p-2 inline-block max-w-full overflow-hidden">
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-6 print:hidden">
+              {selectedGate?.name || "Main Campus Gate"}
+            </p>
+
+            <div className="bg-white p-3 rounded-2xl border border-slate-200 inline-block max-w-full overflow-hidden">
               {gateQrData?.payload ? (
                 <QRCodeSVG
                   value={gateQrData.payload}
-                  size={360}
+                  size={320}
                   level="H"
                   marginSize={2}
-                  className="mx-auto max-w-full h-auto w-auto aspect-square max-h-[360px]"
+                  className="mx-auto max-w-full h-auto w-auto aspect-square max-h-[320px]"
                 />
               ) : (
-                <div className="w-[280px] sm:w-[360px] h-[280px] sm:h-[360px] flex items-center justify-center text-slate-400 text-sm font-semibold">
-                  Loading Main Gate QR Code...
+                <div className="w-[240px] sm:w-[320px] h-[240px] sm:h-[320px] flex items-center justify-center text-slate-400 text-sm font-semibold">
+                  Loading Gate QR Code...
                 </div>
               )}
             </div>
-
-          </div>
+          </Card>
         </div>
-
-        {/* CONFIRM ROTATE MODAL */}
-        <ConfirmDialog
-          isOpen={isRotateModalOpen}
-          title="Rotate Gate QR Code Immediately?"
-          description={`This will generate a brand new cryptographically signed QR token and 6-character fallback code for ${selectedGate.name}. Active gate posters can be reprinted immediately.`}
-          confirmLabel="Yes, Rotate QR Token"
-          cancelLabel="Keep Current QR"
-          variant="warning"
-          isLoading={isRotating}
-          onConfirm={handleConfirmRotate}
-          onClose={() => setIsRotateModalOpen(false)}
-        />
       </div>
     </>
   );

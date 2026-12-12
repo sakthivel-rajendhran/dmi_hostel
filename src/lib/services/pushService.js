@@ -114,6 +114,7 @@ export async function getStatus() {
         supported: true,
         permission,
         subscribed: Boolean(serverData.subscribed),
+        pushEnabled: serverData.pushEnabled !== false,
         hasCurrentDevice,
         hasLocalBrowserSub: Boolean(localSub),
         deviceCount: Number(serverData.deviceCount || 0),
@@ -347,7 +348,7 @@ export function isIosInstallationRequired() {
   return !isStandalone;
 }
 
-export async function unsubscribe() {
+export async function unsubscribe({ disablePreference = false } = {}) {
   if (!isSupported()) {
     return errorResponse("UNSUPPORTED", "Push notifications are not supported on this browser.");
   }
@@ -360,7 +361,7 @@ export async function unsubscribe() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ endpoint }),
+      body: JSON.stringify({ endpoint, disablePreference: Boolean(disablePreference) }),
     }).catch(() => null);
 
     if (localSub) {
@@ -375,6 +376,7 @@ export async function unsubscribe() {
     return successResponse({
       unsubscribed: true,
       subscribed: false,
+      pushEnabled: !disablePreference,
       hasCurrentDevice: false,
     });
   } catch (err) {

@@ -516,7 +516,7 @@ body {
 
 /* Ensure minimum touch target size on Pixel 10 */
 @media (max-width: 768px) {
-  button,
+  button:not([role="switch"]),
   a[role="button"],
   input[type="button"],
   input[type="submit"] {

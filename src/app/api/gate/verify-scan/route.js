@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
-import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
+import { verifyGateToken, recordGateScanFailure } from "@/lib/server/gateTokenEngine.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
 
@@ -56,6 +56,13 @@ export async function POST(request) {
     const expectedGate = (body.gateId || "MAIN").toUpperCase();
     const tokenCheck = await verifyGateToken(qrText, expectedGate, studentId);
     if (!tokenCheck.valid) {
+      await recordGateScanFailure({
+        studentId,
+        gateId: expectedGate,
+        code: tokenCheck.code,
+        message: tokenCheck.message,
+        source: body.source || "student_camera_scanner",
+      });
       return NextResponse.json(
         { ok: false, code: tokenCheck.code, message: tokenCheck.message },
         { status: 400 }
@@ -82,6 +89,13 @@ export async function POST(request) {
 
     if (recentScans && recentScans.length > 0) {
       await conn.rollback();
+      await recordGateScanFailure({
+        studentId,
+        gateId,
+        code: "DUPLICATE_SCAN",
+        message: "Duplicate scan within debounce window.",
+        source: verifiedBy,
+      });
       return NextResponse.json(
         {
           ok: false,
@@ -105,6 +119,13 @@ export async function POST(request) {
 
     if (!passRows || passRows.length === 0) {
       await conn.rollback();
+      await recordGateScanFailure({
+        studentId,
+        gateId,
+        code: "NO_ACTIVE_PASS",
+        message: "No outpass record found for student.",
+        source: verifiedBy,
+      });
       return NextResponse.json(
         {
           ok: false,

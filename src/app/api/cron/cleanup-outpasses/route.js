@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
-import { runRetentionCleanup } from "@/lib/services/retentionService.js";
 import { processPushOutboxBatch } from "@/lib/server/webPush.js";
 
 async function runCronTasks() {
-  const [retention, pushOutbox] = await Promise.all([
-    runRetentionCleanup(),
-    processPushOutboxBatch(25),
-  ]);
-  return { ...retention, pushOutbox };
+  const pushOutbox = await processPushOutboxBatch(25);
+  return { ok: true, retentionDisabled: true, pushOutbox };
 }
 
 export async function GET() {
@@ -17,7 +13,7 @@ export async function GET() {
   } catch (err) {
     console.error("[API cron cleanup-outpasses] Error:", err);
     return NextResponse.json(
-      { ok: false, message: err.message || "Failed to execute outpass retention cleanup." },
+      { ok: false, message: err.message || "Failed to execute cron task." },
       { status: 500 }
     );
   }
@@ -30,7 +26,7 @@ export async function POST() {
   } catch (err) {
     console.error("[API cron cleanup-outpasses] Error:", err);
     return NextResponse.json(
-      { ok: false, message: err.message || "Failed to execute outpass retention cleanup." },
+      { ok: false, message: err.message || "Failed to execute cron task." },
       { status: 500 }
     );
   }

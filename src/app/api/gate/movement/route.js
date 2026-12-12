@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
-import { verifyGateToken } from "@/lib/server/gateTokenEngine.js";
+import { verifyGateToken, recordGateScanFailure } from "@/lib/server/gateTokenEngine.js";
 import { sendPushToUser } from "@/lib/server/webPush.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
@@ -71,6 +71,13 @@ export async function POST(request) {
     const expectedGate = (body.gateId || "MAIN").toUpperCase();
     const tokenCheck = await verifyGateToken(qrText, expectedGate, authStudentId);
     if (!tokenCheck.valid) {
+      await recordGateScanFailure({
+        studentId: authStudentId,
+        gateId: expectedGate,
+        code: tokenCheck.code,
+        message: tokenCheck.message,
+        source,
+      });
       return NextResponse.json(
         { ok: false, code: tokenCheck.code, message: tokenCheck.message },
         { status: 400 }

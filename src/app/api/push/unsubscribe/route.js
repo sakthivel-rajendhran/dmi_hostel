@@ -16,9 +16,11 @@ async function handleUnsubscribe(request) {
     const sessionUser = verification.session;
 
     let endpoint = "";
+    let disablePreference = false;
     try {
       const body = await request.json();
       endpoint = body?.endpoint ? String(body.endpoint).trim() : "";
+      disablePreference = Boolean(body?.disablePreference);
     } catch {
       // Optional body on DELETE
     }
@@ -27,6 +29,7 @@ async function handleUnsubscribe(request) {
       userId: sessionUser.id,
       studentId: sessionUser.studentId || sessionUser.id,
       endpoint,
+      disablePreference,
     });
 
     const status = await getPushSubscriptionStatus({

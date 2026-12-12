@@ -3,7 +3,7 @@
 import React, { useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check } from "lucide-react";
+import { Bell, Check, CheckCheck } from "lucide-react";
 import {
   useNotifications,
   useMarkAllNotificationsRead,
@@ -17,6 +17,14 @@ import {
   getSafeNotificationContent,
 } from "@/lib/utils/notificationIcons.js";
 
+const ROLE_NOTIFICATIONS_ROUTES = {
+  student: "/student/notifications",
+  warden: "/warden/notifications",
+  staff: "/staff/notifications",
+  hod: "/hod/notifications",
+  correspondent: "/correspondent/notifications",
+};
+
 const ROLE_FALLBACK_ROUTES = {
   student: "/student/notifications",
   warden: "/warden/dashboard",
@@ -25,22 +33,22 @@ const ROLE_FALLBACK_ROUTES = {
   correspondent: "/correspondent/overview",
 };
 
-/**
- * Resolves a role-safe destination path for a notification item so non-student
- * portals never route to unauthorized `/student/*` pages.
- */
+function getCategoryBadge(notif) {
+  const type = String(notif?.type || "").toLowerCase();
+  if (type.startsWith("complaint")) return { label: "Complaint", cls: "bg-rose-50 text-rose-700 border-rose-200" };
+  if (type.startsWith("gate_") || type.includes("security")) return { label: "Gate", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  if (type.startsWith("pass_") || type.includes("emergency") || notif?.passId) return { label: "Outpass", cls: "bg-[#3446a5]/10 text-[#3446a5] border-[#3446a5]/20" };
+  return { label: "Announcement", cls: "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/25" };
+}
+
 function resolveNotificationHref(notif, rawRole) {
   const role = String(rawRole || "").toLowerCase();
   const type = String(notif?.type || "").toLowerCase();
   const passId = notif?.passId ? encodeURIComponent(String(notif.passId)) : "";
 
   if (type.startsWith("complaint")) {
-    if (role === "warden") {
-      return passId ? `/warden/complaints?id=${passId}` : "/warden/complaints";
-    }
-    if (role === "student") {
-      return passId ? `/student/complaints?id=${passId}` : "/student/complaints";
-    }
+    if (role === "warden") return passId ? `/warden/complaints?id=${passId}` : "/warden/complaints";
+    if (role === "student") return passId ? `/student/complaints?id=${passId}` : "/student/complaints";
     return ROLE_FALLBACK_ROUTES[role] || null;
   }
 
@@ -56,10 +64,8 @@ function resolveNotificationHref(notif, rawRole) {
     return ROLE_FALLBACK_ROUTES[role] || null;
   }
 
-  if (type.includes("announcement")) {
-    if (role === "warden") return "/warden/announcements";
-    if (role === "student") return "/student/notifications";
-    return ROLE_FALLBACK_ROUTES[role] || null;
+  if (type.includes("announcement") || type === "circular") {
+    return ROLE_NOTIFICATIONS_ROUTES[role] || ROLE_FALLBACK_ROUTES[role] || null;
   }
 
   if (type.startsWith("gate_") || type.includes("security")) {
@@ -78,16 +84,16 @@ function resolveNotificationHref(notif, rawRole) {
     return null;
   }
 
-  return ROLE_FALLBACK_ROUTES[role] || null;
+  return ROLE_NOTIFICATIONS_ROUTES[role] || ROLE_FALLBACK_ROUTES[role] || null;
 }
 
 export function NotificationBell({ className = "" }) {
   const router = useRouter();
   const { user } = useAuth();
   const navigatingRef = useRef(false);
+  const role = String(user?.role || "").toLowerCase();
   const studentId = user?.studentId || user?.id || "";
 
-  // Scope to student if authenticated as a student
   const { data: notifications = [] } = useNotifications(
     studentId ? { studentId } : {}
   );
@@ -95,9 +101,9 @@ export function NotificationBell({ className = "" }) {
   const markSingle = useMarkNotificationRead();
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const allNotificationsHref = ROLE_NOTIFICATIONS_ROUTES[role] || "/student/notifications";
 
   const handleNotificationClick = (arg1, arg2) => {
-    // Resolve notification object regardless of argument order or missing event
     const notif =
       (arg2 && typeof arg2 === "object" && arg2.id ? arg2 : null) ||
       (arg1 && typeof arg1 === "object" && arg1.id ? arg1 : null);
@@ -112,7 +118,7 @@ export function NotificationBell({ className = "" }) {
       window.dispatchEvent(new CustomEvent("dmi_close_all_dropdowns"));
     }
 
-    const targetHref = resolveNotificationHref(notif, user?.role);
+    const targetHref = resolveNotificationHref(notif, role);
     if (targetHref) {
       navigatingRef.current = true;
       router.push(targetHref);
@@ -125,12 +131,12 @@ export function NotificationBell({ className = "" }) {
   const trigger = (
     <button
       type="button"
-      className="relative p-2.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-blue"
+      className="relative p-2.5 rounded-2xl bg-white border border-[#3446a5]/15 text-[#3446a5] hover:bg-[#f6f0df] transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3446a5]"
       aria-label="View notifications"
     >
       <Bell className="w-5 h-5" />
       {unreadCount > 0 && (
-        <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white dark:ring-slate-900 animate-pulse">
+        <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[#3446a5] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
           {unreadCount > 9 ? "9+" : unreadCount}
         </span>
       )}
@@ -144,15 +150,20 @@ export function NotificationBell({ className = "" }) {
             as: "div",
             className: "p-0",
             label: (
-              <div className="p-6 text-center text-xs text-slate-400 dark:text-slate-500">
-                No notifications yet
+              <div className="p-6 text-center">
+                <div className="w-10 h-10 rounded-full bg-[#f6f0df] text-[#3446a5] flex items-center justify-center mx-auto mb-2">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-semibold text-slate-800">All caught up</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">No notifications right now.</p>
               </div>
             ),
           },
         ]
-      : notifications.slice(0, 5).map((n) => {
+      : notifications.slice(0, 6).map((n) => {
           const { icon: Icon, iconColor, bgClass } = getNotificationVisual(n);
           const { title, message } = getSafeNotificationContent(n);
+          const badge = getCategoryBadge(n);
 
           return {
             as: "div",
@@ -160,38 +171,51 @@ export function NotificationBell({ className = "" }) {
             onClick: () => handleNotificationClick(n),
             label: (
               <div
-                className={`p-3 w-full text-left rounded-xl transition-colors flex items-start gap-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/5 ${
-                  !n.read ? "bg-indigo-50/40 dark:bg-indigo-950/20" : ""
+                className={`p-3 w-full text-left transition-colors flex items-start gap-3 cursor-pointer border-b border-slate-100 last:border-b-0 ${
+                  !n.read
+                    ? "bg-[#f6f0df]/55 hover:bg-[#f6f0df]/80"
+                    : "bg-white hover:bg-slate-50"
                 }`}
               >
-                {/* Visual Icon Container with subtle background */}
-                <div
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${bgClass}`}
-                >
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${bgClass}`}>
                   <Icon className={`w-4 h-4 ${iconColor}`} />
                 </div>
 
-                {/* Content */}
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-bold text-xs text-slate-900 dark:text-white line-clamp-1">
-                      {title}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${badge.cls}`}
+                    >
+                      {badge.label}
                     </span>
                     <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">
                       {timeAgo(n.date)}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 mt-0.5 leading-snug">
+                  <p className="font-bold text-xs text-slate-900 line-clamp-1 mt-1">
+                    {title}
+                  </p>
+                  <p className="text-xs text-slate-600 line-clamp-2 mt-0.5 leading-snug">
                     {message}
                   </p>
+                  {n.senderName && (
+                    <p className="text-[10px] text-slate-400 mt-1">From: {n.senderName}</p>
+                  )}
                 </div>
 
-                {/* Unread Indicator Dot */}
                 {!n.read && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0 mt-1.5"
-                    aria-label="Unread"
-                  />
+                  <button
+                    type="button"
+                    title="Mark as read"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      markSingle.mutate(n.id);
+                    }}
+                    className="mt-1 p-1 rounded-lg text-[#3446a5] hover:bg-[#3446a5]/10 shrink-0"
+                    aria-label="Mark notification as read"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
                 )}
               </div>
             ),
@@ -203,16 +227,21 @@ export function NotificationBell({ className = "" }) {
       <DropdownMenu
         trigger={trigger}
         align="right"
-        className="w-80 sm:w-96 p-0"
+        className="w-80 sm:w-96 p-0 overflow-hidden"
         items={[
           {
             as: "div",
             className: "p-0",
             label: (
-              <div className="p-3.5 border-b border-slate-100 dark:border-white/10 flex items-center justify-between w-full">
-                <span className="font-bold text-sm text-slate-900 dark:text-white">
-                  Notifications
-                </span>
+              <div className="px-4 py-3 bg-[#f6f0df]/70 border-b border-[#3446a5]/15 flex items-center justify-between w-full">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-sm text-slate-900">Notifications</span>
+                  {unreadCount > 0 && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#3446a5] text-white">
+                      {unreadCount}
+                    </span>
+                  )}
+                </div>
                 {unreadCount > 0 && (
                   <button
                     type="button"
@@ -220,38 +249,34 @@ export function NotificationBell({ className = "" }) {
                       e?.stopPropagation?.();
                       markAll.mutate(studentId);
                     }}
-                    className="text-xs font-semibold text-primary-blue dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-xs font-semibold text-[#3446a5] hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <Check className="w-3.5 h-3.5" /> Mark all read
+                    <CheckCheck className="w-3.5 h-3.5" /> Mark all read
                   </button>
                 )}
               </div>
             ),
           },
           ...notificationItems,
-          ...(notifications.length > 0 && user?.role === "student"
-            ? [
-                {
-                  as: "div",
-                  className: "p-0",
-                  label: (
-                    <div className="p-2.5 border-t border-slate-100 dark:border-white/10 text-center">
-                      <Link
-                        href="/student/notifications"
-                        onClick={() => {
-                          if (typeof window !== "undefined") {
-                            window.dispatchEvent(new CustomEvent("dmi_close_all_dropdowns"));
-                          }
-                        }}
-                        className="text-xs font-bold text-primary-blue dark:text-indigo-400 hover:underline"
-                      >
-                        View all notifications
-                      </Link>
-                    </div>
-                  ),
-                },
-              ]
-            : []),
+          {
+            as: "div",
+            className: "p-0",
+            label: (
+              <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center">
+                <Link
+                  href={allNotificationsHref}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("dmi_close_all_dropdowns"));
+                    }
+                  }}
+                  className="text-xs font-bold text-[#3446a5] hover:underline"
+                >
+                  View all notifications
+                </Link>
+              </div>
+            ),
+          },
         ]}
       />
     </div>

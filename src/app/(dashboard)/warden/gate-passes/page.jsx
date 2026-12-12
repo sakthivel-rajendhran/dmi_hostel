@@ -13,11 +13,9 @@ import {
   ChevronDown,
   ChevronUp,
   History,
-  ShieldCheck,
-  User,
-  MapPin,
-  FileText,
+  Download,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
@@ -67,21 +65,91 @@ export default function WardenGatePassesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'approved' | 'outside' | 'overdue' | 'returned'
   const [selectedDept, setSelectedDept] = useState("all");
+  const [isExporting, setIsExporting] = useState(false);
 
-  // State to track which cards are expanded (View / Hide)
-  const [expandedCards, setExpandedCards] = useState({});
+  const handleExportExcel = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    const toastId = toast.loading("Exporting...");
+    try {
+      const qs = new URLSearchParams({
+        search: searchTerm.trim(),
+        department: selectedDept,
+        status: statusFilter,
+      }).toString();
+      const res = await fetch(`/api/warden/gate-passes/export?${qs}`, {
+        method: "GET",
+        credentials: "include",
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        toast.error("Authentication failed. Please sign in as an authorized Warden.", { id: toastId });
+        return;
+      }
+
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok) {
+        const errJson = contentType.includes("application/json")
+          ? await res.json().catch(() => ({}))
+          : {};
+        toast.error(errJson?.message || "Database query failed.", { id: toastId });
+        return;
+      }
+
+      if (contentType.includes("application/json")) {
+        const json = await res.json().catch(() => ({}));
+        if (json?.empty) {
+          toast.info(json.message || "No matching records found.", { id: toastId });
+        } else {
+          toast.error(json?.message || "Excel generation failed.", { id: toastId });
+        }
+        return;
+      }
+
+      const rawBlob = await res.blob();
+      if (!rawBlob || rawBlob.size === 0) {
+        toast.error("Excel generation failed.", { id: toastId });
+        return;
+      }
+
+      const xlsxBlob = new Blob([rawBlob], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+
+      const disposition = res.headers.get("content-disposition") || "";
+      const nameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const filename = nameMatch?.[1] || `DMI_Gate_Movement_Export_${todayStr}.xlsx`;
+
+      const objectUrl = window.URL.createObjectURL(xlsxBlob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1500);
+
+      toast.success("Excel downloaded successfully.", { id: toastId });
+    } catch {
+      toast.error("Download failed.", { id: toastId });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // Single-card expansion state (zero or one card expanded at a time)
+  const [expandedCardId, setExpandedCardId] = useState(null);
 
   // State for expandable movement security audit history per pass
   const [expandedHistory, setExpandedHistory] = useState({});
   const [historyLogs, setHistoryLogs] = useState({});
   const [loadingHistory, setLoadingHistory] = useState({});
 
-  // Toggle View / Hide for an individual card
-  const toggleCard = useCallback((passId) => {
-    setExpandedCards((prev) => ({
-      ...prev,
-      [passId]: !prev[passId],
-    }));
+  // Toggle View / Hide: opening one card automatically closes any previously expanded card
+  const toggleCard = useCallback((cardId) => {
+    setExpandedCardId((prev) => (prev === cardId ? null : cardId));
   }, []);
 
   // Toggle and load real security logs for a specific pass from MySQL
@@ -209,27 +277,40 @@ export default function WardenGatePassesPage() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Top Header: Responsive left-aligned title & subtitle, right-aligned action */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-2 border-b border-slate-100 dark:border-white/5">
-        <div className="space-y-0.5">
+      {/* Top Header: Responsive left-aligned title, right-aligned Export Excel + icon-only Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-white/5">
+        <div className="min-w-0">
           <h1 className="text-lg sm:text-xl font-extrabold text-[#111936] dark:text-white tracking-tight break-words">
             Gate Movement &amp; Surveillance Directory
           </h1>
         </div>
-        <div className="flex-shrink-0 w-full sm:w-auto">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
+            type="button"
+            size="sm"
+            leftIcon={Download}
+            isLoading={isExporting}
+            disabled={isExporting}
+            onClick={handleExportExcel}
+            className="h-9 px-3 text-xs font-semibold bg-[#3446a5] hover:bg-[#2a398a] text-white cursor-pointer"
+          >
+            Export Excel
+          </Button>
+          <Button
+            type="button"
             size="sm"
             variant="outline"
             onClick={() => {
               refetch();
               setHistoryLogs({});
             }}
-            className={`w-full sm:w-auto justify-center cursor-pointer text-xs h-9 ${
+            title="Refresh Live Data"
+            aria-label="Refresh Live Data"
+            className={`w-9 h-9 p-0 justify-center cursor-pointer shrink-0 ${
               isLoading || isFetching ? "opacity-75" : ""
             }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isFetching ? "animate-spin" : ""}`} />
-            <span>Refresh Live Data</span>
+            <RefreshCw className={`w-4 h-4 ${isLoading || isFetching ? "animate-spin" : ""}`} />
           </Button>
         </div>
       </div>
@@ -318,17 +399,18 @@ export default function WardenGatePassesPage() {
           </p>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-3.5 items-start auto-rows-max">
           {filtered.map((pass) => {
-            const isCardExpanded = Boolean(expandedCards[pass.id]);
+            const cardId = String(pass.id || pass.passNumber || `${pass.studentId}-${pass.createdAt || ""}`);
+            const isCardExpanded = expandedCardId === cardId;
             const isHistoryOpen = Boolean(expandedHistory[pass.id]);
             const logs = historyLogs[pass.id] || [];
             const isLogsLoading = Boolean(loadingHistory[pass.id]);
 
             return (
               <div
-                key={pass.id}
-                className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 ${pass.borderAccent} shadow-2xs hover:shadow-xs transition-all p-3.5 sm:p-4 text-xs`}
+                key={cardId}
+                className={`h-fit bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 ${pass.borderAccent} shadow-2xs hover:shadow-xs transition-all p-3.5 sm:p-4 text-xs`}
               >
                 {/* 1. COLLAPSED CARD HEADER (Student Identity + Status + View Control) */}
                 <div className="flex items-start gap-3 sm:gap-3.5">
@@ -385,7 +467,7 @@ export default function WardenGatePassesPage() {
                   <div className="shrink-0 pt-0.5">
                     <button
                       type="button"
-                      onClick={() => toggleCard(pass.id)}
+                      onClick={() => toggleCard(cardId)}
                       className="px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 transition cursor-pointer shadow-2xs active:scale-95"
                       aria-expanded={isCardExpanded}
                       title={isCardExpanded ? "Hide Pass Details" : "View Pass Details"}

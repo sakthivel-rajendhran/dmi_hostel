@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, RefreshCw, Smartphone, Info, Bug, ChevronDown, ChevronUp } from "lucide-react";
+import { Bell, BellOff, BellRing, CheckCircle2, AlertTriangle, RefreshCw, Smartphone, Info } from "lucide-react";
+import { toast } from "sonner";
+import { Switch } from "@/components/ui/Switch.jsx";
 import { pushService } from "@/lib/services/pushService";
-import { useAuth } from "@/hooks/use-auth.js";
 
 function getPlatformPermissionHelp() {
   if (typeof navigator === "undefined") {
@@ -20,7 +21,6 @@ function getPlatformPermissionHelp() {
 }
 
 export function PushNotificationCard({ compact = false }) {
-  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({
@@ -28,17 +28,12 @@ export function PushNotificationCard({ compact = false }) {
     requiresInstallation: false,
     permission: "default",
     subscribed: false,
+    pushEnabled: true,
     hasCurrentDevice: false,
     deviceCount: 0,
     serverVerified: true,
   });
   const [subscribeFailed, setSubscribeFailed] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const [diagnostics, setDiagnostics] = useState(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [canShowDiagnostics, setCanShowDiagnostics] = useState(
-    process.env.NODE_ENV !== "production"
-  );
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -49,29 +44,27 @@ export function PushNotificationCard({ compact = false }) {
           requiresInstallation: true,
           permission: "default",
           subscribed: false,
+          pushEnabled: false,
           hasCurrentDevice: false,
           deviceCount: 0,
           serverVerified: true,
         };
       }
 
-      const [res, diag] = await Promise.all([
-        pushService.getStatus(),
-        pushService.getDiagnostics(),
-      ]);
-      const nextStatus =
-        res?.ok && res.data
-          ? {
-              supported: res.data.supported !== false,
-              requiresInstallation: Boolean(res.data.requiresInstallation),
-              permission: res.data.permission || "default",
-              subscribed: Boolean(res.data.subscribed),
-              hasCurrentDevice: Boolean(res.data.hasCurrentDevice),
-              deviceCount: Number(res.data.deviceCount || 0),
-              serverVerified: res.data.serverVerified !== false,
-            }
-          : null;
-      return { status: nextStatus, diag: diag || null };
+      const res = await pushService.getStatus();
+      if (res?.ok && res.data) {
+        return {
+          supported: res.data.supported !== false,
+          requiresInstallation: Boolean(res.data.requiresInstallation),
+          permission: res.data.permission || "default",
+          subscribed: Boolean(res.data.subscribed),
+          pushEnabled: res.data.pushEnabled !== false,
+          hasCurrentDevice: Boolean(res.data.hasCurrentDevice),
+          deviceCount: Number(res.data.deviceCount || 0),
+          serverVerified: res.data.serverVerified !== false,
+        };
+      }
+      return null;
     } catch {
       return null;
     }
@@ -79,27 +72,16 @@ export function PushNotificationCard({ compact = false }) {
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
-    const result = await fetchStatus();
-    if (result?.diag) setDiagnostics(result.diag);
-    if (result?.status) setStatus(result.status);
+    const nextStatus = await fetchStatus();
+    if (nextStatus) setStatus(nextStatus);
     setLoading(false);
   }, [fetchStatus]);
 
   useEffect(() => {
     let mounted = true;
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const hasFlag = params.get("pushDebug") === "1" || window.localStorage?.getItem("dmi_push_debug") === "1";
-      if (hasFlag) {
-        Promise.resolve().then(() => {
-          if (mounted) setCanShowDiagnostics(true);
-        });
-      }
-    }
-    fetchStatus().then((result) => {
+    fetchStatus().then((nextStatus) => {
       if (!mounted) return;
-      if (result?.diag) setDiagnostics(result.diag);
-      if (result?.status) setStatus(result.status);
+      if (nextStatus) setStatus(nextStatus);
       setLoading(false);
     });
     return () => {
@@ -110,34 +92,29 @@ export function PushNotificationCard({ compact = false }) {
   const handleEnable = async () => {
     if (busy) return;
     setBusy(true);
-    setFeedback(null);
     setSubscribeFailed(false);
 
     try {
       const res = await pushService.subscribe();
       if (res?.ok) {
-        setFeedback({
-          type: "success",
-          text: "Push notifications are now active on this device.",
-        });
+        toast.success("Push notifications have been turned ON.");
         await loadStatus();
       } else {
         const code = res?.code || "";
-        if (code !== "PERMISSION_DENIED" && code !== "PERMISSION_DISMISSED" && code !== "INSTALLATION_REQUIRED" && code !== "UNSUPPORTED") {
+        if (
+          code !== "PERMISSION_DENIED" &&
+          code !== "PERMISSION_DISMISSED" &&
+          code !== "INSTALLATION_REQUIRED" &&
+          code !== "UNSUPPORTED"
+        ) {
           setSubscribeFailed(true);
         }
-        setFeedback({
-          type: "error",
-          text: res?.message || "Failed to enable push notifications.",
-        });
+        toast.error(res?.message || "Push notification setting could not be updated.");
         await loadStatus();
       }
     } catch (err) {
       setSubscribeFailed(true);
-      setFeedback({
-        type: "error",
-        text: err?.message || "Failed to enable push notifications.",
-      });
+      toast.error(err?.message || "Push notification setting could not be updated.");
     } finally {
       setBusy(false);
     }
@@ -146,23 +123,18 @@ export function PushNotificationCard({ compact = false }) {
   const handleDisable = async () => {
     if (busy) return;
     setBusy(true);
-    setFeedback(null);
     setSubscribeFailed(false);
 
     try {
-      const res = await pushService.unsubscribe();
+      const res = await pushService.unsubscribe({ disablePreference: true });
       if (res?.ok) {
-        setFeedback({
-          type: "info",
-          text: "Push notifications have been disabled for this device.",
-        });
+        toast.success("Push notifications have been turned OFF.");
       } else {
-        setFeedback({
-          type: "error",
-          text: res?.message || "Could not disable notifications cleanly.",
-        });
+        toast.error(res?.message || "Push notification setting could not be updated.");
       }
       await loadStatus();
+    } catch (err) {
+      toast.error(err?.message || "Push notification setting could not be updated.");
     } finally {
       setBusy(false);
     }
@@ -172,17 +144,27 @@ export function PushNotificationCard({ compact = false }) {
     status.supported &&
     !status.requiresInstallation &&
     status.permission === "granted" &&
+    status.pushEnabled &&
     status.hasCurrentDevice &&
     status.subscribed;
+
+  const handleToggle = (nextChecked) => {
+    if (busy || loading) return;
+    if (nextChecked) {
+      handleEnable();
+    } else {
+      handleDisable();
+    }
+  };
 
   const isDenied = status.supported && !status.requiresInstallation && status.permission === "denied";
 
   let statusLabel = "Notifications Disabled";
-  let statusBadgeClass = "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/25";
+  let statusBadgeClass = "bg-slate-100 text-slate-600 border-slate-200";
   let StatusIcon = Bell;
 
   if (loading) {
-    statusLabel = "Checking Status...";
+    statusLabel = "Checking...";
     statusBadgeClass = "bg-slate-100 text-slate-600 border-slate-200";
   } else if (status.requiresInstallation) {
     statusLabel = "Installation Required";
@@ -201,29 +183,30 @@ export function PushNotificationCard({ compact = false }) {
     statusBadgeClass = "bg-emerald-50 text-emerald-700 border-emerald-200";
     StatusIcon = CheckCircle2;
   } else if (status.permission === "default" || isDenied) {
-    statusLabel = "Permission Required";
+    statusLabel = isDenied ? "Permission Required" : "Notifications Disabled";
     statusBadgeClass = isDenied
       ? "bg-rose-50 text-rose-700 border-rose-200"
-      : "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/30";
+      : "bg-slate-100 text-slate-600 border-slate-200";
     StatusIcon = isDenied ? AlertTriangle : BellRing;
   }
 
   return (
     <div
       className={`rounded-2xl border border-[#3446a5]/15 bg-white shadow-sm ${
-        compact ? "p-4 sm:p-5" : "p-5 sm:p-6"
+        compact ? "p-4" : "p-4 sm:p-5"
       }`}
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#f6f0df] text-[#3446a5] border border-[#3446a5]/15">
-            <StatusIcon className="h-5 w-5" />
+      {/* Header Row: Icon + Title + Status Badge on Left, Switch on Right */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f6f0df] text-[#3446a5] border border-[#3446a5]/15">
+            <StatusIcon className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-bold text-slate-900">Push Notifications</h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-sm font-bold text-slate-900">Push Notifications</h3>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass}`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
@@ -233,172 +216,75 @@ export function PushNotificationCard({ compact = false }) {
                       ? "bg-rose-500"
                       : status.requiresInstallation
                       ? "bg-amber-500"
-                      : "bg-[#3446a5]"
+                      : "bg-slate-400"
                   }`}
                 />
                 {statusLabel}
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-600">
-              Receive important hostel updates and notifications directly on your device.
-            </p>
-            {isEnabledOnDevice && status.deviceCount > 0 && (
-              <p className="mt-1 text-xs font-medium text-emerald-700">
-                Active on this device ({status.deviceCount} active {status.deviceCount === 1 ? "device" : "devices"} registered).
-              </p>
-            )}
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="shrink-0">
           {!loading && status.requiresInstallation ? (
             <button
               type="button"
               onClick={loadStatus}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-4 py-2.5 text-sm font-semibold text-[#3446a5] transition hover:bg-[#efe6cc]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-3 py-1.5 text-xs font-semibold text-[#3446a5] transition hover:bg-[#efe6cc]"
             >
-              <RefreshCw className="h-4 w-4" />
-              Re-check Status
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-check
             </button>
-          ) : !loading && !status.supported ? null : isEnabledOnDevice ? (
-            <button
-              type="button"
-              disabled={busy || loading}
-              onClick={handleDisable}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <BellOff className="h-4 w-4" />
-              {busy ? "Disabling..." : "Disable Notifications"}
-            </button>
-          ) : isDenied ? (
+          ) : !loading && !status.supported ? null : isDenied ? (
             <button
               type="button"
               disabled={busy || loading}
               onClick={loadStatus}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-4 py-2.5 text-sm font-semibold text-[#3446a5] transition hover:bg-[#efe6cc] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#3446a5]/25 bg-[#f6f0df] px-3 py-1.5 text-xs font-semibold text-[#3446a5] transition hover:bg-[#efe6cc] disabled:opacity-60"
             >
-              <RefreshCw className="h-4 w-4" />
-              Re-check Status
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-check
             </button>
           ) : (
-            <button
-              type="button"
+            <Switch
+              checked={isEnabledOnDevice}
+              onChange={handleToggle}
               disabled={busy || loading}
-              onClick={handleEnable}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#3446a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#2a398a] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <BellRing className="h-4 w-4" />
-              {busy ? "Enabling..." : "Enable Notifications"}
-            </button>
+              aria-label="Push Notifications"
+            />
           )}
         </div>
       </div>
 
+      {/* Description underneath title and status badge */}
+      <p className="mt-2 text-xs text-slate-600 leading-relaxed pl-11">
+        Receive important hostel updates and notifications directly on your device.
+      </p>
+
       {!loading && status.requiresInstallation && (
-        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-[#f6f0df] p-3 text-xs text-slate-700">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#3446a5]" />
-          <div>
-            <span className="font-semibold text-slate-900">iOS Home Screen Installation Required:</span>{" "}
-            Tap the Safari <strong>Share</strong> button, choose <strong>Add to Home Screen</strong>, open the installed app from your Home Screen, and then tap <strong>Enable Notifications</strong>.
-          </div>
-        </div>
-      )}
-
-      {!loading && isDenied && (
-        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <div>
-            <span className="font-semibold">Notifications are blocked by your browser.</span>{" "}
-            {getPlatformPermissionHelp()}
-          </div>
-        </div>
-      )}
-
-      {!loading && !status.supported && !status.requiresInstallation && (
-        <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-200 bg-[#f6f0df] p-2.5 text-xs text-slate-700">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3446a5]" />
           <span>
-            Web Push notifications are not supported in this browser. Please use Chrome, Edge, Firefox, or Safari (16.4+ installed to Home Screen).
+            <strong>iOS Home Screen Required:</strong> Tap Safari <strong>Share → Add to Home Screen</strong>, open the installed app, and turn notifications ON.
           </span>
         </div>
       )}
 
-      {feedback && (
-        <div
-          className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
-            feedback.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : feedback.type === "error"
-              ? "border-rose-200 bg-rose-50 text-rose-800"
-              : "border-[#3446a5]/20 bg-[#f6f0df] text-[#3446a5]"
-          }`}
-        >
-          {feedback.text}
+      {!loading && isDenied && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-xs text-rose-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+          <span>
+            <strong>Notifications blocked:</strong> {getPlatformPermissionHelp()}
+          </span>
         </div>
       )}
 
-      {canShowDiagnostics && diagnostics && (
-        <div className="mt-3 rounded-xl border border-[#3446a5]/20 bg-[#f6f0df]/60 p-3 text-xs">
-          <button
-            type="button"
-            onClick={() => setShowDiagnostics((prev) => !prev)}
-            className="flex w-full items-center justify-between font-semibold text-[#3446a5]"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Bug className="h-3.5 w-3.5" />
-              Developer Push Diagnostics
-            </span>
-            {showDiagnostics ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-
-          {showDiagnostics && (
-            <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-[#3446a5]/15 pt-2.5 sm:grid-cols-2">
-              {[
-                ["Notification API", diagnostics.notificationSupported ? "PASS" : "FAIL"],
-                ["Secure Context (HTTPS)", diagnostics.secureContext ? "PASS" : "FAIL"],
-                ["PushManager API", diagnostics.pushManagerSupported ? "PASS" : "FAIL"],
-                [
-                  "Permission State",
-                  diagnostics.permission === "granted"
-                    ? "PASS (granted)"
-                    : diagnostics.permission === "denied"
-                    ? "FAIL (denied)"
-                    : `WAITING (${diagnostics.permission})`,
-                ],
-                ["SW Registered", diagnostics.swRegistered ? `PASS (${diagnostics.swScope || "/"})` : "FAIL"],
-                ["SW Active / Controller", diagnostics.swActive ? (diagnostics.swController ? "PASS" : "WAITING (no controller)") : "FAIL"],
-                ["Browser Subscription", diagnostics.hasLocalBrowserSub ? "PASS" : "WAITING"],
-                ["Backend Verified", status.hasCurrentDevice && status.serverVerified ? "PASS" : "WAITING"],
-                ["Authenticated Role", user?.role ? `PASS (${user.role})` : "WAITING"],
-                [
-                  "Last Attempt",
-                  `${diagnostics.lastAttempt?.status || "WAITING"}${
-                    diagnostics.lastAttempt?.code ? ` (${diagnostics.lastAttempt.code})` : ""
-                  }`,
-                ],
-              ].map(([label, val]) => {
-                const isPass = val.startsWith("PASS");
-                const isFail = val.startsWith("FAIL");
-                return (
-                  <div key={label} className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5">
-                    <span className="text-slate-600">{label}</span>
-                    <span
-                      className={`font-semibold ${
-                        isPass ? "text-emerald-700" : isFail ? "text-rose-700" : "text-amber-700"
-                      }`}
-                    >
-                      {val}
-                    </span>
-                  </div>
-                );
-              })}
-              {diagnostics.lastAttempt?.message && (
-                <div className="sm:col-span-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600">
-                  Last detail: {diagnostics.lastAttempt.message}
-                </div>
-              )}
-            </div>
-          )}
+      {!loading && !status.supported && !status.requiresInstallation && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <span>
+            Web Push notifications are not supported in this browser. Use Chrome, Edge, Firefox, or Safari (16.4+ installed to Home Screen).
+          </span>
         </div>
       )}
     </div>

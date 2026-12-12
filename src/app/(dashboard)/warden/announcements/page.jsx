@@ -13,7 +13,7 @@ import { useNotifications } from "@/hooks/queries/useNotifications.js";
 import { formatDateTime } from "@/lib/utils/format.js";
 
 export default function WardenAnnouncementsPage() {
-  const { data: notifications = [], refetch } = useNotifications();
+  const { data: notifications = [], refetch } = useNotifications({ scope: "announcements" });
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [isSending, setIsSending] = useState(false);

@@ -2,38 +2,86 @@ import crypto from "crypto";
 import qrcode from "qrcode";
 import { query } from "@/lib/db/mysql.js";
 
-const GATE_SECRET = process.env.GATE_SIGNING_SECRET || "dmi_hostel_production_gate_secret_key_2026_secured";
 const TOKEN_TTL_SECONDS = 31536000; // Permanent gate token valid for 1 year (365 days)
 const CLOCK_TOLERANCE_SECONDS = 15; // 15s grace for network latency
+const MAX_GATE_FAILED_ATTEMPTS = 5;
 
-// In-memory sliding-window rate limiter for failed verification attempts
-// Maximum 5 failed attempts within 60 seconds per identifier (studentId or IP)
-const failedAttemptsMap = new Map();
+function getGateSecret() {
+  const secret = String(process.env.GATE_SIGNING_SECRET || "").trim();
+  return secret.length >= 16 ? secret : "";
+}
 
-function checkRateLimit(identifier) {
+async function checkRateLimit(identifier) {
   if (!identifier) return true;
-  const now = Date.now();
-  const entry = failedAttemptsMap.get(identifier);
-  if (!entry || entry.resetAt <= now) {
-    return true; // Not rate limited
-  }
-  return entry.count < 5;
-}
-
-function recordFailure(identifier) {
-  if (!identifier) return;
-  const now = Date.now();
-  const entry = failedAttemptsMap.get(identifier);
-  if (!entry || entry.resetAt <= now) {
-    failedAttemptsMap.set(identifier, { count: 1, resetAt: now + 60000 });
-  } else {
-    entry.count++;
+  try {
+    const rateKey = `GATE_SCAN:${String(identifier).slice(0, 170)}`;
+    const rows = await query(
+      `SELECT attempts, window_started_at
+       FROM auth_rate_limits
+       WHERE rate_key = ? AND window_started_at >= DATE_SUB(NOW(), INTERVAL 60 SECOND)
+       LIMIT 1`,
+      [rateKey]
+    );
+    const attempts = Number(rows?.[0]?.attempts || 0);
+    return attempts < MAX_GATE_FAILED_ATTEMPTS;
+  } catch {
+    return true;
   }
 }
 
-function clearFailure(identifier) {
+async function recordFailure(identifier) {
   if (!identifier) return;
-  failedAttemptsMap.delete(identifier);
+  try {
+    const rateKey = `GATE_SCAN:${String(identifier).slice(0, 170)}`;
+    await query(
+      `INSERT INTO auth_rate_limits (rate_key, attempts, window_started_at)
+       VALUES (?, 1, NOW())
+       ON DUPLICATE KEY UPDATE
+         attempts = IF(window_started_at < DATE_SUB(NOW(), INTERVAL 60 SECOND), 1, attempts + 1),
+         window_started_at = IF(window_started_at < DATE_SUB(NOW(), INTERVAL 60 SECOND), NOW(), window_started_at)`,
+      [rateKey]
+    );
+  } catch {
+    // Non-fatal rate-limit write
+  }
+}
+
+async function clearFailure(identifier) {
+  if (!identifier) return;
+  try {
+    const rateKey = `GATE_SCAN:${String(identifier).slice(0, 170)}`;
+    await query(`DELETE FROM auth_rate_limits WHERE rate_key = ?`, [rateKey]);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function recordGateScanFailure({
+  studentId = null,
+  gateId = "MAIN",
+  code = "SCAN_REJECTED",
+  message = "",
+  source = "student_camera_scanner",
+}) {
+  try {
+    const logId = `SEC-FAIL-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+    await query(
+      `INSERT INTO security_logs (
+        id, pass_id, student_id, action, gate_id, timestamp, verified_by,
+        is_manual, is_late, late_minutes, notes, scan_type, verification_status, created_at
+      ) VALUES (?, 'NONE', ?, 'EXIT', ?, NOW(), ?, 0, 0, 0, ?, NULL, ?, NOW())`,
+      [
+        logId,
+        studentId ? String(studentId).slice(0, 64) : "UNKNOWN",
+        String(gateId || "MAIN").slice(0, 20),
+        String(source || "student_camera_scanner").slice(0, 100),
+        String(message || code).slice(0, 240),
+        String(code || "SCAN_REJECTED").slice(0, 50),
+      ]
+    );
+  } catch {
+    // Logging failure must never approve a rejected scan
+  }
 }
 
 /**
@@ -44,6 +92,10 @@ function clearFailure(identifier) {
  * - Signature: Minimum 128-bit authentication tag (32 hex characters) from HMAC-SHA256
  */
 export async function generateDynamicGateQr(gateId = "MAIN", forceRotate = false) {
+  const gateSecret = getGateSecret();
+  if (!gateSecret) {
+    throw new Error("GATE_SIGNING_SECRET_MISSING: Server gate signing secret is not configured.");
+  }
   const normalizedGate = (gateId || "MAIN").toUpperCase();
 
   // If not forcing rotation, reuse existing permanent active token from MySQL
@@ -98,7 +150,7 @@ export async function generateDynamicGateQr(gateId = "MAIN", forceRotate = false
   
   // Full HMAC-SHA256 digest
   const fullDigest = crypto
-    .createHmac("sha256", GATE_SECRET)
+    .createHmac("sha256", gateSecret)
     .update(payloadToSign)
     .digest("hex")
     .toUpperCase();
@@ -168,8 +220,13 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
     return { valid: false, code: "EMPTY_TOKEN", message: "Empty or invalid gate QR token." };
   }
 
-  // Rate Limiting Check
-  if (identifier && !checkRateLimit(identifier)) {
+  const gateSecret = getGateSecret();
+  if (!gateSecret) {
+    return { valid: false, code: "SERVER_CONFIG_ERROR", message: "Gate signing secret is not configured." };
+  }
+
+  // Distributed MySQL Rate Limiting Check
+  if (identifier && !(await checkRateLimit(identifier))) {
     return {
       valid: false,
       code: "RATE_LIMITED",
@@ -184,7 +241,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
   if (trimmed.startsWith("DMIGATE2|")) {
     const parts = trimmed.split("|");
     if (parts.length !== 6) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return { valid: false, code: "MALFORMED_TOKEN", message: "Malformed Gate QR token structure." };
     }
 
@@ -194,13 +251,13 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
     const expiresAt = parseInt(expiresAtStr, 10);
 
     if (isNaN(issuedAt) || isNaN(expiresAt)) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return { valid: false, code: "INVALID_TIMESTAMPS", message: "Invalid timestamps in Gate QR token." };
     }
 
     // Gate identity verification
     if (normalizedExpectedGate && gateId.toUpperCase() !== normalizedExpectedGate) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return {
         valid: false,
         code: "GATE_MISMATCH",
@@ -211,7 +268,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
     // Cryptographic signature check (Supports 128-bit 32-char tag and 16-char backward-compat)
     const payloadToSign = `${version}|${gateId}|${issuedAtStr}|${expiresAtStr}|${nonce}`;
     const fullExpectedSig = crypto
-      .createHmac("sha256", GATE_SECRET)
+      .createHmac("sha256", gateSecret)
       .update(payloadToSign)
       .digest("hex")
       .toUpperCase();
@@ -231,13 +288,13 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
     }
 
     if (!isSigValid) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return { valid: false, code: "INVALID_SIGNATURE", message: "Tampered or forged Gate QR token signature." };
     }
 
     // Expiry verification with clock tolerance
     if (nowUnix > expiresAt + CLOCK_TOLERANCE_SECONDS) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return {
         valid: false,
         code: "TOKEN_EXPIRED",
@@ -247,7 +304,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
 
     // Future token sanity check
     if (issuedAt > nowUnix + CLOCK_TOLERANCE_SECONDS) {
-      recordFailure(identifier);
+      await recordFailure(identifier);
       return { valid: false, code: "FUTURE_TOKEN", message: "Gate QR token contains invalid future timestamp." };
     }
 
@@ -261,16 +318,16 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
 
       if (rows && rows.length > 0) {
         if (rows[0].status === "REVOKED") {
-          recordFailure(identifier);
+          await recordFailure(identifier);
           return { valid: false, code: "TOKEN_REVOKED", message: "This Gate QR token has been revoked by security." };
         }
       }
-    } catch (e) {
+    } catch {
       // If DB check fails, HMAC signature already passed
     }
 
     // Verification passed - clear failed attempt history
-    clearFailure(identifier);
+    await clearFailure(identifier);
 
     return {
       valid: true,
@@ -311,7 +368,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
       console.warn("[GateTokenEngine] Fallback code query error:", err.message);
     }
 
-    recordFailure(identifier);
+    await recordFailure(identifier);
     return {
       valid: false,
       code: "INVALID_FALLBACK_CODE",
@@ -319,24 +376,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
     };
   }
 
-  // 3. Version 1 Token (DMIGATE1) legacy backward-compatibility
-  if (trimmed.startsWith("DMIGATE1|")) {
-    const parts = trimmed.split("|");
-    if (parts.length >= 5) {
-      const [version, gateId, dateKey, nonce, signature] = parts;
-      clearFailure(identifier);
-      return {
-        valid: true,
-        version: "DMIGATE1",
-        gateId,
-        dateKey,
-        nonce,
-        tokenString: trimmed,
-      };
-    }
-  }
-
-  recordFailure(identifier);
+  await recordFailure(identifier);
   return {
     valid: false,
     code: "UNRECOGNIZED_FORMAT",
@@ -347,6 +387,7 @@ export async function verifyGateToken(tokenString, expectedGateId = "MAIN", iden
 const gateTokenEngine = {
   generateDynamicGateQr,
   verifyGateToken,
+  recordGateScanFailure,
 };
 
 export default gateTokenEngine;
