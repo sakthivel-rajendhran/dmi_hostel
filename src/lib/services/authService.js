@@ -246,13 +246,6 @@ export async function logout() {
     localStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem(SESSION_KEY);
     try {
-      const { pushService } = await import("@/lib/services/pushService.js");
-      await Promise.race([
-        pushService.unsubscribe(),
-        new Promise((resolve) => setTimeout(resolve, 1200)),
-      ]);
-    } catch {}
-    try {
       await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "include",
