@@ -336,6 +336,19 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
           }
         );
         sent += 1;
+        console.info(
+          JSON.stringify({
+            event: "web_push_delivery",
+            notificationId: payload.notificationId || null,
+            recipientId: String(targetUserId),
+            endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
+            providerStatus: 201,
+            failureCategory: "NONE",
+            retryStatus: "NONE",
+            finalState: "DELIVERED",
+            timestamp: new Date().toISOString(),
+          })
+        );
         await query(
           `UPDATE push_subscriptions
            SET last_notified_at = NOW(), last_used_at = NOW()
@@ -343,15 +356,50 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
           [row.endpoint_hash]
         ).catch(() => {});
       } catch (err) {
-        const statusCode = err?.statusCode || err?.status;
+        const statusCode = err?.statusCode || err?.status || 0;
+        const failureCategory =
+          statusCode === 404 || statusCode === 410
+            ? "SUBSCRIPTION_GONE"
+            : statusCode === 401 || statusCode === 403
+            ? "VAPID_AUTH"
+            : statusCode >= 500 || statusCode === 429 || statusCode === 0
+            ? "NETWORK_TRANSIENT"
+            : "PROVIDER_ERROR";
+
         if (statusCode === 404 || statusCode === 410) {
           removed += 1;
+          console.warn(
+            JSON.stringify({
+              event: "web_push_delivery",
+              notificationId: payload.notificationId || null,
+              recipientId: String(targetUserId),
+              endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
+              providerStatus: statusCode,
+              failureCategory,
+              retryStatus: "DROPPED_GONE",
+              finalState: "DEACTIVATED",
+              timestamp: new Date().toISOString(),
+            })
+          );
           await query(
             `UPDATE push_subscriptions SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?`,
             [row.endpoint_hash]
           ).catch(() => {});
         } else {
           failed += 1;
+          console.warn(
+            JSON.stringify({
+              event: "web_push_delivery",
+              notificationId: payload.notificationId || null,
+              recipientId: String(targetUserId),
+              endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
+              providerStatus: statusCode,
+              failureCategory,
+              retryStatus: "QUEUED_OUTBOX",
+              finalState: "QUEUED_FOR_RETRY",
+              timestamp: new Date().toISOString(),
+            })
+          );
           // Persist transient failure in MySQL outbox for bounded retry
           const outboxId = `PDO-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
           const eventKey = payload.eventKey ? String(payload.eventKey).slice(0, 150) : null;
