@@ -154,7 +154,7 @@ export async function GET(request) {
  */
 export async function PUT(request) {
   try {
-    const session = readSession(request);
+    const session = await readSession(request);
     if (!session?.id || !session?.role) {
       return NextResponse.json({ ok: false, message: "Authentication required" }, { status: 401 });
     }
