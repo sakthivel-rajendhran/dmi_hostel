@@ -49,7 +49,7 @@ function getCategoryMeta(cat) {
       return {
         label: "Outpass",
         Icon: Ticket,
-        badgeCls: "bg-[#3446a5]/10 text-[#3446a5] border-[#3446a5]/20",
+        badgeCls: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60",
       };
     case "complaint":
       return {
@@ -67,7 +67,7 @@ function getCategoryMeta(cat) {
       return {
         label: "Announcement",
         Icon: Megaphone,
-        badgeCls: "bg-[#f6f0df] text-[#3446a5] border-[#3446a5]/25",
+        badgeCls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
       };
   }
 }
@@ -122,18 +122,18 @@ export function NotificationCenter({
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="rounded-2xl border border-[#3446a5]/15 bg-[#f6f0df] p-5 sm:p-6 shadow-sm">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#3446a5] text-white shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
                 <Bell className="h-5 w-5" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-xl font-bold text-slate-900">{title}</h1>
                   {unreadCount > 0 && (
-                    <span className="rounded-full bg-[#3446a5] px-2.5 py-0.5 text-xs font-bold text-white">
+                    <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold text-white">
                       {unreadCount} unread
                     </span>
                   )}
@@ -149,7 +149,7 @@ export function NotificationCenter({
                 type="button"
                 disabled={markAllRead.isPending}
                 onClick={() => markAllRead.mutate(userId)}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#3446a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#2a398a] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
               >
                 <CheckCheck className="h-4 w-4" />
                 {markAllRead.isPending ? "Marking..." : "Mark All as Read"}
@@ -169,8 +169,8 @@ export function NotificationCenter({
                 onClick={() => setActiveFilter(f.id)}
                 className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
                   active
-                    ? "bg-[#3446a5] text-white shadow-sm"
-                    : "bg-white/80 text-slate-700 border border-[#3446a5]/15 hover:bg-white"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200/70 dark:hover:bg-slate-700"
                 }`}
               >
                 {f.label}
@@ -190,8 +190,8 @@ export function NotificationCenter({
           ))}
         </div>
       ) : filteredNotifications.length === 0 ? (
-        <div className="rounded-2xl border border-[#3446a5]/15 bg-white p-10 text-center shadow-sm">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f6f0df] text-[#3446a5]">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center shadow-sm">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400">
             <Bell className="h-6 w-6" />
           </div>
           <h3 className="mt-3 text-base font-bold text-slate-900">
@@ -218,7 +218,7 @@ export function NotificationCenter({
                 onClick={() => handleOpenNotification(notif)}
                 className={`rounded-2xl border p-4 sm:p-5 transition cursor-pointer shadow-sm ${
                   isUnread
-                    ? "border-[#3446a5]/30 border-l-4 border-l-[#3446a5] bg-[#f6f0df]/40 hover:bg-[#f6f0df]/65"
+                    ? "border-indigo-200 dark:border-indigo-800/60 border-l-4 border-l-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/20 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/30"
                     : "border-slate-200 bg-white hover:bg-slate-50/70"
                 }`}
               >
@@ -239,7 +239,7 @@ export function NotificationCenter({
                           {meta.label}
                         </span>
                         {isUnread && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#3446a5] px-2 py-0.5 text-[10px] font-bold text-white">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
                             New
                           </span>
                         )}
@@ -278,7 +278,7 @@ export function NotificationCenter({
                         e.stopPropagation();
                         markRead.mutate(notif.id);
                       }}
-                      className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-[#3446a5]/25 bg-white px-3 py-1.5 text-xs font-semibold text-[#3446a5] transition hover:bg-[#3446a5] hover:text-white cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-[#3446a5]/25 bg-white px-3 py-1.5 text-xs font-semibold text-[#3446a5] transition hover:bg-indigo-600 hover:text-white cursor-pointer"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Mark as Read
