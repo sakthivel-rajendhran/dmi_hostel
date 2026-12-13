@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils/cn.js";
 // Global event to ensure only one dropdown menu is open at a time
 const CLOSE_ALL_DROPDOWNS_EVENT = "dmi_close_all_dropdowns";
 
-export function DropdownMenu({ trigger, items = [], align = "right", className = "" }) {
+export function DropdownMenu({ trigger, items = [], align = "right", className = "", wide = false }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [coords, setCoords] = useState({
@@ -49,7 +49,11 @@ export function DropdownMenu({ trigger, items = [], align = "right", className =
     const spaceBelow = vh - rect.bottom;
     const openUpwards = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
 
-    const maxWidth = Math.min(224, vw - 16);
+    const maxWidth = wide
+      ? vw < 640
+        ? Math.min(440, vw - 24)
+        : 384
+      : Math.min(224, vw - 16);
     let top = 0;
     let left = null;
     let right = null;
@@ -60,7 +64,10 @@ export function DropdownMenu({ trigger, items = [], align = "right", className =
       top = Math.min(vh - 8, rect.bottom + 6);
     }
 
-    if (align === "right") {
+    if (wide && vw < 640) {
+      left = Math.max(12, Math.round((vw - maxWidth) / 2));
+      right = null;
+    } else if (align === "right") {
       const distFromRight = vw - rect.right;
       right = Math.max(8, Math.min(vw - maxWidth - 8, distFromRight));
     } else {

@@ -34,14 +34,13 @@ function normalizeAudienceList(rawAudience) {
 export async function GET(request) {
   const perf = createPerfTracker("GET /api/notifications");
   try {
-    const [session] = await perf.trackDb(() =>
-      Promise.all([readSession(request), ensureNotificationSchema()])
-    );
+    const session = await perf.trackDb(() => readSession(request));
     if (!session?.id || !session?.role) {
       return perf.finish(
         NextResponse.json({ ok: false, message: "Authentication required." }, { status: 401 })
       );
     }
+    await ensureNotificationSchema();
 
     const role = String(session.role).toLowerCase();
     const sessionId = String(session.id).trim();
@@ -155,14 +154,13 @@ export async function GET(request) {
 export async function POST(request) {
   const perf = createPerfTracker("POST /api/notifications");
   try {
-    const [session] = await perf.trackDb(() =>
-      Promise.all([readSession(request), ensureNotificationSchema()])
-    );
+    const session = await perf.trackDb(() => readSession(request));
     if (!session?.id || !session?.role) {
       return perf.finish(
         NextResponse.json({ ok: false, message: "Authentication required." }, { status: 401 })
       );
     }
+    await ensureNotificationSchema();
     const role = String(session.role).toLowerCase();
     if (!["warden", "staff", "hod", "correspondent", "admin"].includes(role)) {
       return perf.finish(

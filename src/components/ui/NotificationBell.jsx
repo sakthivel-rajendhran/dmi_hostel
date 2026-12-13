@@ -160,7 +160,7 @@ export function NotificationBell({ className = "" }) {
             ),
           },
         ]
-      : notifications.slice(0, 6).map((n) => {
+      : notifications.slice(0, 2).map((n) => {
           const { icon: Icon, iconColor, bgClass } = getNotificationVisual(n);
           const { title, message } = getSafeNotificationContent(n);
           const badge = getCategoryBadge(n);
@@ -227,13 +227,14 @@ export function NotificationBell({ className = "" }) {
       <DropdownMenu
         trigger={trigger}
         align="right"
-        className="w-80 sm:w-96 p-0 overflow-hidden"
+        wide
+        className="p-0 overflow-hidden"
         items={[
           {
             as: "div",
             className: "p-0",
             label: (
-              <div className="px-4 py-3 bg-[#f6f0df]/70 border-b border-[#3446a5]/15 flex items-center justify-between w-full">
+              <div className="sticky top-0 z-10 px-4 py-3 bg-[#f6f0df] border-b border-[#3446a5]/15 flex items-center justify-between w-full">
                 <div className="flex items-center gap-2">
                   <span className="font-bold text-sm text-slate-900">Notifications</span>
                   {unreadCount > 0 && (
@@ -262,7 +263,7 @@ export function NotificationBell({ className = "" }) {
             as: "div",
             className: "p-0",
             label: (
-              <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center">
+              <div className="sticky bottom-0 z-10 p-2.5 bg-slate-50 border-t border-slate-100 text-center">
                 <Link
                   href={allNotificationsHref}
                   onClick={() => {

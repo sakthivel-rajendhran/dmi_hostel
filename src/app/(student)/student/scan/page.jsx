@@ -101,6 +101,7 @@ export default function StudentGateScanPage() {
   const [isCheckingEligibility, setIsCheckingEligibility] = useState(true);
 
   const fetchEligibility = useCallback(async () => {
+    if (!studentId) return;
     try {
       const res = await passService.getScannerEligibility(studentId, urlPassId || targetPassId);
       if (res && res.data) {

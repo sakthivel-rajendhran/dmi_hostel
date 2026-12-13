@@ -110,40 +110,40 @@ export default function WardenDashboardPage() {
         </div>
       </div>
 
-      {/* 4 Simple Dashboard Statistic Cards (No Icons, Text-Focused) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      {/* 4 Dashboard Statistic Cards — White & Blue Palette */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Link href="/warden/students" className="block h-full">
-          <div className="p-3.5 sm:p-4 h-full rounded-2xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-900/60 hover:bg-blue-100/70 transition flex flex-col justify-center">
-            <span className="block text-xs font-semibold text-blue-700 dark:text-blue-300">Total Student</span>
-            <span className="text-xl sm:text-2xl font-bold text-blue-950 dark:text-white mt-1">{totalStudents}</span>
+          <div className="p-4 h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#3446a5]/40 shadow-sm transition flex flex-col justify-center">
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Total Student</span>
+            <span className="text-xl sm:text-2xl font-bold text-[#3446a5] dark:text-indigo-300 mt-1">{totalStudents}</span>
           </div>
         </Link>
 
         <Link href="/warden/gate-passes?status=inside" className="block h-full">
-          <div className="p-3.5 sm:p-4 h-full rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/60 hover:bg-emerald-100/70 transition flex flex-col justify-center">
-            <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-300">In Campus</span>
-            <span className="text-xl sm:text-2xl font-bold text-emerald-950 dark:text-white mt-1">{campusIn}</span>
+          <div className="p-4 h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#3446a5]/40 shadow-sm transition flex flex-col justify-center">
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">In Campus</span>
+            <span className="text-xl sm:text-2xl font-bold text-[#3446a5] dark:text-indigo-300 mt-1">{campusIn}</span>
           </div>
         </Link>
 
         <Link href="/warden/gate-passes?type=home&status=outside" className="block h-full">
-          <div className="p-3.5 sm:p-4 h-full rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/60 hover:bg-amber-100/70 transition flex flex-col justify-center">
-            <span className="block text-xs font-semibold text-amber-700 dark:text-amber-300">Home Out</span>
-            <span className="text-xl sm:text-2xl font-bold text-amber-950 dark:text-white mt-1">{stats.homeOut ?? 0}</span>
+          <div className="p-4 h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#3446a5]/40 shadow-sm transition flex flex-col justify-center">
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Home Out</span>
+            <span className="text-xl sm:text-2xl font-bold text-[#3446a5] dark:text-indigo-300 mt-1">{stats.homeOut ?? 0}</span>
           </div>
         </Link>
 
         <Link href="/warden/approvals" className="block h-full">
-          <div className="p-3.5 sm:p-4 h-full rounded-2xl bg-purple-50/70 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/60 hover:bg-purple-100/70 transition flex flex-col justify-center">
-            <span className="block text-xs font-semibold text-purple-700 dark:text-purple-300">Pending Request</span>
-            <span className="text-xl sm:text-2xl font-bold text-purple-950 dark:text-white mt-1">{pendingCount}</span>
+          <div className="p-4 h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#3446a5]/40 shadow-sm transition flex flex-col justify-center">
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Pending Request</span>
+            <span className="text-xl sm:text-2xl font-bold text-[#3446a5] dark:text-indigo-300 mt-1">{pendingCount}</span>
           </div>
         </Link>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Pending Approvals Queue (Left 2 Columns) */}
-        <Card className="p-6 lg:col-span-2">
+        <Card className="p-4 sm:p-6 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="font-bold text-base text-text-dark dark:text-white">

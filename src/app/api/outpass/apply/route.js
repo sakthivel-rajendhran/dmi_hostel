@@ -153,77 +153,71 @@ export async function POST(request) {
       }
     }
 
-    // Idempotency: Prevent duplicate records from network retries or rapid double-clicks
+    // Idempotency / duplicate check & Local Outpass daily limit check in parallel
     const idempotencyKey = body.idempotencyKey || body.requestId || body.clientSubmissionId || null;
 
-    if (idempotencyKey) {
-      const existingIdemRows = await query(
-        `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
-         FROM outpasses
-         WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-           AND idempotency_key = ?
-         LIMIT 1`,
-        [stuId, stuId, idempotencyKey]
-      );
+    const dupPromise = idempotencyKey
+      ? query(
+          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
+           FROM outpasses
+           WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
+             AND idempotency_key = ?
+           LIMIT 1`,
+          [stuId, stuId, idempotencyKey]
+        )
+      : query(
+          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
+           FROM outpasses
+           WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
+             AND type = ?
+             AND destination = ?
+             AND departure_time = ?
+             AND expected_return_time = ?
+             AND created_at >= NOW() - INTERVAL 5 SECOND
+           LIMIT 1`,
+          [stuId, stuId, passType, body.destination, depTime, retTime]
+        );
 
-      if (existingIdemRows && existingIdemRows.length > 0) {
-        return NextResponse.json({
-          ok: true,
-          data: existingIdemRows[0],
-          isRetry: true,
-          message: `${passType} application already submitted.`,
-        });
-      }
-    } else {
-      // Rapid double-click protection (exact same payload within 5 seconds)
-      const duplicateCheck = await query(
-        `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
-         FROM outpasses
-         WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-           AND type = ?
-           AND destination = ?
-           AND departure_time = ?
-           AND expected_return_time = ?
-           AND created_at >= NOW() - INTERVAL 5 SECOND
-         LIMIT 1`,
-        [stuId, stuId, passType, body.destination, depTime, retTime]
-      );
+    const localLimitPromise =
+      passType === "Local Pass"
+        ? (async () => {
+            const { policies } = await getHostelPolicies();
+            const dailyLimit = Math.max(1, Number(policies.local_outpass_daily_limit || 1));
+            const { startUtc, endUtc, istDateStr } = getIstDayUtcRange(depTime);
+            const rows = await query(
+              `SELECT id, pass_number, status
+               FROM outpasses
+               WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
+                 AND type = 'Local Pass'
+                 AND status != 'cancelled'
+                 AND departure_time >= ?
+                 AND departure_time < ?`,
+              [stuId, stuId, startUtc, endUtc]
+            );
+            return { dailyLimit, istDateStr, rows };
+          })()
+        : Promise.resolve(null);
 
-      if (duplicateCheck && duplicateCheck.length > 0) {
-        return NextResponse.json({
-          ok: true,
-          data: duplicateCheck[0],
-          isRetry: true,
-          message: `${passType} application already submitted.`,
-        });
-      }
+    const [dupRows, localLimitResult] = await Promise.all([dupPromise, localLimitPromise]);
+
+    if (dupRows && dupRows.length > 0) {
+      return NextResponse.json({
+        ok: true,
+        data: dupRows[0],
+        isRetry: true,
+        message: `${passType} application already submitted.`,
+      });
     }
 
-    // Local Outpass Rule: Enforce configured daily limit per student per IST calendar day
-    if (passType === "Local Pass") {
-      const { policies } = await getHostelPolicies();
-      const dailyLimit = Math.max(1, Number(policies.local_outpass_daily_limit || 1));
-      const { startUtc, endUtc, istDateStr } = getIstDayUtcRange(depTime);
-      const existingLocalSameDay = await query(
-        `SELECT id, pass_number, status
-         FROM outpasses
-         WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-           AND type = 'Local Pass'
-           AND status != 'cancelled'
-           AND departure_time >= ?
-           AND departure_time < ?`,
-        [stuId, stuId, startUtc, endUtc]
+    if (localLimitResult && localLimitResult.rows && localLimitResult.rows.length >= localLimitResult.dailyLimit) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "LOCAL_DAILY_LIMIT",
+          message: `You can submit at most ${localLimitResult.dailyLimit} Local Outpass application${localLimitResult.dailyLimit === 1 ? "" : "s"} per calendar day (${localLimitResult.istDateStr}).`,
+        },
+        { status: 409 }
       );
-      if (existingLocalSameDay && existingLocalSameDay.length >= dailyLimit) {
-        return NextResponse.json(
-          {
-            ok: false,
-            code: "LOCAL_DAILY_LIMIT",
-            message: `You can submit at most ${dailyLimit} Local Outpass application${dailyLimit === 1 ? "" : "s"} per calendar day (${istDateStr}).`,
-          },
-          { status: 409 }
-        );
-      }
     }
 
     // Retrieve full student profile from MySQL & enforce 80% profile completion threshold
@@ -293,8 +287,10 @@ export async function POST(request) {
       : null;
 
     if (isHome && activeHolidayConfig) {
-      await ensureOutpassNumberSequenceTable();
-      await ensureHolidayOutpassTables();
+      await Promise.all([
+        ensureOutpassNumberSequenceTable(),
+        ensureHolidayOutpassTables(),
+      ]);
 
       const holidayRemark = `HOLIDAY_AUTO_APPROVAL: ${activeHolidayConfig.holiday_name} (${activeHolidayConfig.start_date} to ${activeHolidayConfig.end_date})`;
       const actingWardenName = activeHolidayConfig.activated_by_name || activeHolidayConfig.activated_by || "Hostel Warden";

@@ -132,6 +132,8 @@ export default function WardenSettingsPage() {
 
   const handleHolidayToggle = async (nextState) => {
     if (!canManageHoliday || savingKey) return;
+    const prevState = holidayEnabled;
+    setHolidayEnabled(Boolean(nextState));
     setSavingKey("holiday");
     try {
       const res = await fetch("/api/warden/holiday-outpass", {
@@ -142,12 +144,13 @@ export default function WardenSettingsPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {
+        setHolidayEnabled(prevState);
         toast.error(json.message || "Failed to update Holiday Mode Status.");
         return;
       }
-      setHolidayEnabled(Boolean(nextState));
       toast.success(json.message || `Holiday Mode Status turned ${nextState ? "ON" : "OFF"}.`);
     } catch {
+      setHolidayEnabled(prevState);
       toast.error("Network error updating Holiday Mode Status.");
     } finally {
       setSavingKey(null);
@@ -156,6 +159,12 @@ export default function WardenSettingsPage() {
 
   const handleApprovalControlToggle = async (target, nextState) => {
     if (savingKey) return;
+    const prevState = target === "staff" ? staffEnabled : hodEnabled;
+    if (target === "staff") {
+      setStaffEnabled(Boolean(nextState));
+    } else {
+      setHodEnabled(Boolean(nextState));
+    }
     setSavingKey(target);
     try {
       const res = await fetch("/api/warden/approval-controls", {
@@ -166,6 +175,8 @@ export default function WardenSettingsPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {
+        if (target === "staff") setStaffEnabled(prevState);
+        else setHodEnabled(prevState);
         toast.error(json.message || `Failed to update ${target.toUpperCase()} Approval Status.`);
         return;
       }
@@ -176,6 +187,8 @@ export default function WardenSettingsPage() {
       }
       toast.success(json.message);
     } catch {
+      if (target === "staff") setStaffEnabled(prevState);
+      else setHodEnabled(prevState);
       toast.error(`Network error updating ${target.toUpperCase()} Approval Status.`);
     } finally {
       setSavingKey(null);

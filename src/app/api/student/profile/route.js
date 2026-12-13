@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query, getPool } from "@/lib/db/mysql.js";
 import { calculateProfileCompletion, parseAcademicYear } from "@/lib/utils/profileCompletion.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
@@ -132,13 +132,15 @@ export async function GET(request) {
 
     const data = formatStudentProfile(s);
 
-    // Sync profile_completed flag in database if needed (80% threshold)
+    // Sync profile_completed flag in database in background if needed (80% threshold)
     if (Boolean(s.profile_completed) !== data.completion.meets80Threshold) {
-      await query(
-        "UPDATE students SET profile_completed = ? WHERE id = ? OR student_id = ?",
-        [data.completion.meets80Threshold ? 1 : 0, s.id, s.student_id]
-      ).catch(() => {});
       data.profileCompleted = data.completion.meets80Threshold;
+      after(async () => {
+        await query(
+          "UPDATE students SET profile_completed = ? WHERE id = ? OR student_id = ?",
+          [data.completion.meets80Threshold ? 1 : 0, s.id, s.student_id]
+        ).catch(() => {});
+      });
     }
 
     return NextResponse.json({ ok: true, data });

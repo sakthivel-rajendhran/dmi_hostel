@@ -20,19 +20,41 @@ function getPlatformPermissionHelp() {
   return "In your browser address bar, click the site settings/lock icon, change Notifications to Allow, then tap Re-check Status.";
 }
 
+const PUSH_STATUS_CACHE_KEY = "dmi_push_card_status";
+
+function readCachedPushStatus() {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(PUSH_STATUS_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedPushStatus(next) {
+  if (typeof window === "undefined" || !next) return;
+  try {
+    sessionStorage.setItem(PUSH_STATUS_CACHE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
 export function PushNotificationCard({ compact = false }) {
-  const [loading, setLoading] = useState(true);
+  const cached = readCachedPushStatus();
+  const [loading, setLoading] = useState(!cached);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState({
-    supported: true,
-    requiresInstallation: false,
-    permission: "default",
-    subscribed: false,
-    pushEnabled: true,
-    hasCurrentDevice: false,
-    deviceCount: 0,
-    serverVerified: true,
-  });
+  const [status, setStatus] = useState(
+    cached || {
+      supported: true,
+      requiresInstallation: false,
+      permission: "default",
+      subscribed: false,
+      pushEnabled: true,
+      hasCurrentDevice: false,
+      deviceCount: 0,
+      serverVerified: true,
+    }
+  );
   const [subscribeFailed, setSubscribeFailed] = useState(false);
 
   const fetchStatus = useCallback(async () => {
@@ -81,7 +103,10 @@ export function PushNotificationCard({ compact = false }) {
     let mounted = true;
     fetchStatus().then((nextStatus) => {
       if (!mounted) return;
-      if (nextStatus) setStatus(nextStatus);
+      if (nextStatus) {
+        setStatus(nextStatus);
+        writeCachedPushStatus(nextStatus);
+      }
       setLoading(false);
     });
     return () => {
@@ -193,7 +218,7 @@ export function PushNotificationCard({ compact = false }) {
   return (
     <div
       className={`rounded-2xl border border-[#3446a5]/15 bg-white shadow-sm ${
-        compact ? "p-4" : "p-4 sm:p-5"
+        compact ? "p-3 sm:p-3.5" : "p-3.5 sm:p-4"
       }`}
     >
       {/* Header Row: Icon + Title + Status Badge on Left, Switch on Right */}

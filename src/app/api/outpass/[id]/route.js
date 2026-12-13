@@ -21,18 +21,19 @@ export async function GET(request, context) {
     const params = await context.params;
     const id = params?.id;
 
-    // Query MySQL outpasses table
-    const rows = await query(
-      `SELECT
-        o.*,
-        COALESCE(s.name, o.student_name) AS student_name,
-        COALESCE(s.reg_no, '') AS reg_no,
-        COALESCE(s.department, o.department) AS department,
-        COALESCE(s.year, o.year) AS year,
-        COALESCE(s.room_number, o.room_number) AS room_number,
-        COALESCE(s.floor, o.floor) AS floor,
-        COALESCE(s.phone, o.student_contact) AS student_phone,
-        COALESCE(s.guardian_phone, o.guardian_contact, o.guardian_phone) AS student_guardian_phone,
+    // Query MySQL outpasses table and pass_timeline in parallel
+    const [rows, timelineRows] = await Promise.all([
+      query(
+        `SELECT
+          o.*,
+          COALESCE(s.name, o.student_name) AS student_name,
+          COALESCE(s.reg_no, '') AS reg_no,
+          COALESCE(s.department, o.department) AS department,
+          COALESCE(s.year, o.year) AS year,
+          COALESCE(s.room_number, o.room_number) AS room_number,
+          COALESCE(s.floor, o.floor) AS floor,
+          COALESCE(s.phone, o.student_contact) AS student_phone,
+          COALESCE(s.guardian_phone, o.guardian_contact, o.guardian_phone) AS student_guardian_phone,
         COALESCE(s.guardian_name, '') AS guardian_name,
         COALESCE(s.guardian_relation, '') AS guardian_relation,
         s.father_name,
@@ -46,8 +47,13 @@ export async function GET(request, context) {
       LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
       WHERE o.id = ? OR o.pass_number = ?
       LIMIT 1`,
-      [id, id]
-    );
+        [id, id]
+      ),
+      query(
+        "SELECT id, status, label, actor, note, timestamp FROM pass_timeline WHERE pass_id = ? ORDER BY timestamp ASC, id ASC",
+        [id]
+      ).catch(() => []),
+    ]);
 
     if (rows && rows.length > 0) {
       const r = rows[0];
@@ -93,11 +99,7 @@ export async function GET(request, context) {
       }
       const isHome = (r.type || "").toLowerCase().includes("home");
 
-      // Retrieve dynamic timeline directly from MySQL pass_timeline table
-      const timelineRows = await query(
-        "SELECT id, status, label, actor, note, timestamp FROM pass_timeline WHERE pass_id = ? ORDER BY timestamp ASC, id ASC",
-        [r.id]
-      ).catch(() => []);
+      // timelineRows already fetched in parallel above
 
       let timeline = [];
       if (timelineRows && timelineRows.length > 0) {
