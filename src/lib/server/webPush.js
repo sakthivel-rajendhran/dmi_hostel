@@ -119,14 +119,6 @@ export async function ensurePushSubscriptionsTable() {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
       );
 
-      await query(
-        `CREATE TABLE IF NOT EXISTS user_push_preferences (
-          user_id VARCHAR(64) NOT NULL PRIMARY KEY,
-          push_enabled TINYINT(1) NOT NULL DEFAULT 1,
-          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
-      );
-
       globalThis.__dmiPushTableEnsured = true;
     })().catch((err) => {
       globalThis.__dmiPushTablePromise = null;
@@ -183,51 +175,11 @@ export async function savePushSubscription({
     ]
   );
 
-  await query(
-    `INSERT INTO user_push_preferences (user_id, push_enabled)
-     VALUES (?, 1)
-     ON DUPLICATE KEY UPDATE push_enabled = 1, updated_at = CURRENT_TIMESTAMP`,
-    [String(userId)]
-  ).catch(() => {});
-
-  return { endpointHash, subscribed: true, pushEnabled: true };
+  return { endpointHash, subscribed: true };
 }
 
-export async function getUserPushPreference(userId) {
-  if (!userId) return true;
+export async function removePushSubscription({ userId = null, studentId = null, endpoint = "" }) {
   await ensurePushSubscriptionsTable();
-  const rows = await query(
-    `SELECT push_enabled FROM user_push_preferences WHERE user_id = ? LIMIT 1`,
-    [String(userId)]
-  );
-  if (!rows || rows.length === 0) return true;
-  return Number(rows[0].push_enabled) !== 0;
-}
-
-export async function removePushSubscription({
-  userId = null,
-  studentId = null,
-  endpoint = "",
-  disablePreference = false,
-}) {
-  await ensurePushSubscriptionsTable();
-
-  const keyId = String(userId || studentId || "");
-  if (disablePreference && keyId) {
-    await query(
-      `INSERT INTO user_push_preferences (user_id, push_enabled)
-       VALUES (?, 0)
-       ON DUPLICATE KEY UPDATE push_enabled = 0, updated_at = CURRENT_TIMESTAMP`,
-      [keyId]
-    );
-    await query(
-      `UPDATE push_subscriptions
-       SET is_active = 0, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = ? OR student_id = ?`,
-      [keyId, String(studentId || keyId)]
-    );
-    return { removed: true, pushEnabled: false };
-  }
 
   if (endpoint) {
     const endpointHash = hashEndpoint(endpoint);
@@ -266,30 +218,22 @@ export async function getPushSubscriptionStatus({ userId = null, studentId = nul
     return { subscribed: false, deviceCount: 0, hasCurrentDevice: false, publicKey: getVapidPublicKey() };
   }
 
-  const [rows, prefRows] = await Promise.all([
-    query(
-      `SELECT endpoint_hash
-       FROM push_subscriptions
-       WHERE is_active = 1 AND (user_id = ? OR student_id = ?)`,
-      [keyId, String(studentId || keyId)]
-    ),
-    query(
-      `SELECT push_enabled FROM user_push_preferences WHERE user_id = ? LIMIT 1`,
-      [keyId]
-    ),
-  ]);
+  const rows = await query(
+    `SELECT endpoint_hash
+     FROM push_subscriptions
+     WHERE is_active = 1 AND (user_id = ? OR student_id = ?)`,
+    [keyId, String(studentId || keyId)]
+  );
 
-  const pushEnabled = !prefRows || prefRows.length === 0 ? true : Number(prefRows[0].push_enabled) !== 0;
-  const deviceCount = pushEnabled && Array.isArray(rows) ? rows.length : 0;
+  const deviceCount = Array.isArray(rows) ? rows.length : 0;
   let hasCurrentDevice = false;
-  if (pushEnabled && endpoint && deviceCount > 0) {
+  if (endpoint && deviceCount > 0) {
     const targetHash = hashEndpoint(endpoint);
     hasCurrentDevice = rows.some((r) => r.endpoint_hash === targetHash);
   }
 
   return {
-    subscribed: pushEnabled && deviceCount > 0,
-    pushEnabled,
+    subscribed: deviceCount > 0,
     deviceCount,
     hasCurrentDevice,
     publicKey: getVapidPublicKey(),
@@ -336,19 +280,6 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
           }
         );
         sent += 1;
-        console.info(
-          JSON.stringify({
-            event: "web_push_delivery",
-            notificationId: payload.notificationId || null,
-            recipientId: String(targetUserId),
-            endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
-            providerStatus: 201,
-            failureCategory: "NONE",
-            retryStatus: "NONE",
-            finalState: "DELIVERED",
-            timestamp: new Date().toISOString(),
-          })
-        );
         await query(
           `UPDATE push_subscriptions
            SET last_notified_at = NOW(), last_used_at = NOW()
@@ -356,50 +287,15 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
           [row.endpoint_hash]
         ).catch(() => {});
       } catch (err) {
-        const statusCode = err?.statusCode || err?.status || 0;
-        const failureCategory =
-          statusCode === 404 || statusCode === 410
-            ? "SUBSCRIPTION_GONE"
-            : statusCode === 401 || statusCode === 403
-            ? "VAPID_AUTH"
-            : statusCode >= 500 || statusCode === 429 || statusCode === 0
-            ? "NETWORK_TRANSIENT"
-            : "PROVIDER_ERROR";
-
+        const statusCode = err?.statusCode || err?.status;
         if (statusCode === 404 || statusCode === 410) {
           removed += 1;
-          console.warn(
-            JSON.stringify({
-              event: "web_push_delivery",
-              notificationId: payload.notificationId || null,
-              recipientId: String(targetUserId),
-              endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
-              providerStatus: statusCode,
-              failureCategory,
-              retryStatus: "DROPPED_GONE",
-              finalState: "DEACTIVATED",
-              timestamp: new Date().toISOString(),
-            })
-          );
           await query(
             `UPDATE push_subscriptions SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?`,
             [row.endpoint_hash]
           ).catch(() => {});
         } else {
           failed += 1;
-          console.warn(
-            JSON.stringify({
-              event: "web_push_delivery",
-              notificationId: payload.notificationId || null,
-              recipientId: String(targetUserId),
-              endpointHashPrefix: String(row.endpoint_hash || "").slice(0, 12),
-              providerStatus: statusCode,
-              failureCategory,
-              retryStatus: "QUEUED_OUTBOX",
-              finalState: "QUEUED_FOR_RETRY",
-              timestamp: new Date().toISOString(),
-            })
-          );
           // Persist transient failure in MySQL outbox for bounded retry
           const outboxId = `PDO-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
           const eventKey = payload.eventKey ? String(payload.eventKey).slice(0, 150) : null;
@@ -433,9 +329,7 @@ export async function sendPushToUser(userOrStudentId, payload) {
     const rows = await query(
       `SELECT DISTINCT ps.endpoint, ps.endpoint_hash, ps.p256dh, ps.auth
        FROM push_subscriptions ps
-       LEFT JOIN user_push_preferences upp ON upp.user_id = ps.user_id
        WHERE ps.is_active = 1
-         AND COALESCE(upp.push_enabled, 1) = 1
          AND (
            ps.user_id = ?
            OR ps.student_id = ?
@@ -456,44 +350,13 @@ export async function sendPushToAllStudents(payload) {
   try {
     await ensurePushSubscriptionsTable();
     const rows = await query(
-      `SELECT DISTINCT ps.endpoint, ps.endpoint_hash, ps.p256dh, ps.auth
-       FROM push_subscriptions ps
-       LEFT JOIN user_push_preferences upp ON upp.user_id = ps.user_id
-       WHERE ps.is_active = 1 AND ps.role = 'student' AND COALESCE(upp.push_enabled, 1) = 1`
+      `SELECT DISTINCT endpoint, endpoint_hash, p256dh, auth
+       FROM push_subscriptions
+       WHERE is_active = 1 AND role = 'student'`
     );
     return await deliverToRows(rows, payload, "all");
   } catch (err) {
     console.warn("[webPush sendPushToAllStudents] Non-fatal error:", err?.message || err);
-    return { sent: 0, removed: 0, failed: 0 };
-  }
-}
-
-export async function sendPushToRoles(roles = ["student"], payload, excludeUserId = null) {
-  try {
-    await ensurePushSubscriptionsTable();
-    const normalizedRoles = [...new Set((Array.isArray(roles) ? roles : [roles]).map((r) => String(r || "").toLowerCase().trim()).filter(Boolean))];
-    if (normalizedRoles.length === 0) return { sent: 0, removed: 0, failed: 0 };
-
-    const placeholders = normalizedRoles.map(() => "?").join(", ");
-    const params = [...normalizedRoles];
-    let excludeClause = "";
-    if (excludeUserId) {
-      excludeClause = "AND ps.user_id != ? AND (ps.student_id IS NULL OR ps.student_id != ?)";
-      params.push(String(excludeUserId), String(excludeUserId));
-    }
-
-    const rows = await query(
-      `SELECT DISTINCT ps.endpoint, ps.endpoint_hash, ps.p256dh, ps.auth
-       FROM push_subscriptions ps
-       LEFT JOIN user_push_preferences upp ON upp.user_id = ps.user_id
-       WHERE ps.is_active = 1
-         AND COALESCE(upp.push_enabled, 1) = 1
-         AND LOWER(ps.role) IN (${placeholders}) ${excludeClause}`,
-      params
-    );
-    return await deliverToRows(rows, payload, normalizedRoles.join(","));
-  } catch (err) {
-    console.warn("[webPush sendPushToRoles] Non-fatal error:", err?.message || err);
     return { sent: 0, removed: 0, failed: 0 };
   }
 }
