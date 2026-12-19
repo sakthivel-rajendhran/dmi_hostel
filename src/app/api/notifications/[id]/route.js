@@ -20,11 +20,10 @@ export async function PATCH(request, context) {
     const body = await request.json().catch(() => ({}));
 
     if (id === "all" || body.all) {
-      const targetUserId =
-        role === "student" ? authUserId : String(body.studentId || body.userId || authUserId).trim();
+      const sessionId = String(session.id).trim();
       await query(
-        "UPDATE notifications SET is_read = 1 WHERE user_id = ? OR user_id = 'all'",
-        [targetUserId]
+        "UPDATE notifications SET is_read = 1 WHERE user_id = ? OR user_id = ?",
+        [authUserId, sessionId]
       );
       return NextResponse.json({ ok: true, message: "All notifications marked as read." });
     }

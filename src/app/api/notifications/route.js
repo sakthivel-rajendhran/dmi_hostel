@@ -21,19 +21,27 @@ export async function GET(request) {
     }
 
     const role = String(session.role).toLowerCase();
+    const sessionId = String(session.id).trim();
+    const authUserId = String(session.studentId || session.id).trim();
     const { searchParams } = new URL(request.url);
-    const requestedId = searchParams.get("studentId") || searchParams.get("userId") || "";
-    const studentId =
-      role === "student" ? String(session.studentId || session.id).trim() : requestedId;
     const unreadOnly = searchParams.get("unreadOnly") === "true";
     const category = searchParams.get("category") || "";
+    const scope = String(searchParams.get("scope") || "").toLowerCase();
 
     const whereClauses = [];
     const params = [];
 
-    if (studentId) {
-      whereClauses.push("(user_id = ? OR user_id = 'all' OR user_id IS NULL OR user_id = '')");
-      params.push(studentId);
+    // Strict account-level isolation: never trust client-supplied userId/studentId
+    if (role === "student") {
+      whereClauses.push("(user_id = ? OR user_id = ? OR user_id = 'all')");
+      params.push(authUserId, sessionId);
+    } else if (scope === "announcements" && ["warden", "correspondent", "admin"].includes(role)) {
+      whereClauses.push("(type IN ('circular', 'announcement') AND (user_id = ? OR user_id = ? OR user_id = 'all'))");
+      params.push(authUserId, sessionId);
+    } else {
+      // Warden (Boys vs Girls), Staff, HOD, Correspondent strictly see only their own account notifications
+      whereClauses.push("(user_id = ? OR user_id = ?)");
+      params.push(authUserId, sessionId);
     }
 
     if (unreadOnly) {

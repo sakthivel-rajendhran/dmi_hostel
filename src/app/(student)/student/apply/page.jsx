@@ -382,7 +382,7 @@ export default function StudentApplyPage() {
           sessionStorage.removeItem(DRAFT_STORAGE_KEY);
         }
         setCreatedPass(res.data);
-        toast.success("Outpass application submitted successfully!");
+        toast.success("Outpass submitted successfully.");
       }
     } catch (err) {
       toast.error(err.message || "Failed to submit outpass. Please try again.");
@@ -391,6 +391,21 @@ export default function StudentApplyPage() {
 
   // SUCCESS SCREEN STATE
   if (createdPass) {
+    const passTypeLabel = createdPass.type || createdPass.outpass_type || "Outpass";
+    const isHomePass = String(passTypeLabel).toLowerCase().includes("home");
+    const rawStatus = String(createdPass.overall_status || createdPass.status || "pending").toLowerCase();
+    const isApproved = rawStatus === "approved" || rawStatus === "auto_approved";
+    const statusLabel = isApproved
+      ? "Approved"
+      : isHomePass
+      ? "Submitted · Pending Staff & HOD Approval"
+      : "Submitted · Pending Warden Approval";
+    const statusBadgeClass = isApproved
+      ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+      : "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300";
+    const departureDisplay =
+      createdPass.departureTime || createdPass.departure_time || createdPass.fromTime;
+
     return (
       <div className="py-6 px-2 space-y-6 text-center max-w-md mx-auto">
         <div className="relative mx-auto w-20 h-20 rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shadow-inner">
@@ -405,10 +420,14 @@ export default function StudentApplyPage() {
             Submission Received
           </span>
           <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1">
-            Outpass Application Sent
+            Outpass submitted successfully.
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-            Your request is currently routed to your faculty advisor and hostel warden for review.
+            {isApproved
+              ? "Your outpass has been approved and is ready for use."
+              : isHomePass
+              ? "Your Home Outpass is awaiting Staff recommendation and HOD approval."
+              : "Your Local Outpass is awaiting Hostel Warden approval."}
           </p>
         </div>
 
@@ -416,19 +435,19 @@ export default function StudentApplyPage() {
           <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-200 dark:border-slate-800">
             <span className="text-slate-500">Pass Reference:</span>
             <span className="font-mono font-bold text-primary text-sm">
-              {createdPass.passNumber || createdPass.id}
+              {createdPass.passNumber || createdPass.pass_number || createdPass.id}
             </span>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500">Status:</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
-              Pending Approval
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 shrink-0">Status:</span>
+            <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] text-right ${statusBadgeClass}`}>
+              {statusLabel}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Pass Type:</span>
             <span className="font-semibold text-slate-800 dark:text-slate-200">
-              {createdPass.type}
+              {passTypeLabel}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
@@ -440,7 +459,7 @@ export default function StudentApplyPage() {
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Scheduled Departure:</span>
             <span className="font-medium text-slate-800 dark:text-slate-200">
-              {formatDateTime(createdPass.departureTime || createdPass.fromTime, "dd MMM, hh:mm a")}
+              {departureDisplay ? formatDateTime(departureDisplay, "dd MMM, hh:mm a") : "—"}
             </span>
           </div>
         </Card>

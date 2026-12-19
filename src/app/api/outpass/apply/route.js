@@ -642,16 +642,24 @@ export async function POST(request) {
     const createdRecord = {
       id: passId,
       pass_number: passNumber,
+      passNumber,
       student_id: stuId,
+      studentId: stuId,
       student_name: studentName,
+      studentName,
       department: department,
       year: year,
       room_number: roomNumber || "305",
+      roomNumber: roomNumber || "305",
       outpass_type: passType,
+      type: passType,
       destination: body.destination,
       departure_time: depTime,
+      departureTime: depTime,
       expected_return_time: retTime,
+      expectedReturnTime: retTime,
       overall_status: overallStatus,
+      status: overallStatus,
       assigned_staff_user_id: assignedStaffUserId,
       assigned_hod_user_id: assignedHodUserId,
     };
@@ -659,7 +667,7 @@ export async function POST(request) {
     return NextResponse.json({
       ok: true,
       data: createdRecord,
-      message: `${passType} application submitted successfully!`,
+      message: "Outpass submitted successfully.",
     });
   } catch (err) {
     console.error("[API apply] Error:", err);

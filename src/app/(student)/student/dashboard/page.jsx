@@ -14,7 +14,7 @@ import {
   AlertTriangle,
   CheckCheck,
 } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth.js";
+import  { useAuth } from "@/hooks/use-auth.js";
 import { useStudentPasses, useMyActivePass } from "@/hooks/queries/usePasses.js";
 import { useMyProfile, useProfileCompleteness } from "@/hooks/queries/useStudents.js";
 import { StatusChip } from "@/components/ui/StatusChip.jsx";
