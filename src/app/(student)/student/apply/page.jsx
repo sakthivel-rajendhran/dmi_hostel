@@ -72,7 +72,7 @@ export default function StudentApplyPage() {
 
   const { data: profile } = useMyProfile(studentId);
   const { data: completeness } = useProfileCompleteness(studentId);
-  const { data: existingPasses = [] } = useStudentPasses(studentId);
+  const { data: existingPasses = [], refetch: refetchPasses } = useStudentPasses(studentId);
   const { data: lettersRes } = useLetters();
   const applyMutation = useApplyPass();
 
@@ -377,15 +377,19 @@ export default function StudentApplyPage() {
         idempotencyKey: `IDEM-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       });
 
-      if (res.ok) {
+      if (res?.ok && res?.data) {
         if (typeof window !== "undefined") {
           sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+          window.scrollTo({ top: 0, behavior: "smooth" });
         }
         setCreatedPass(res.data);
+        refetchPasses?.();
         toast.success("Outpass submitted successfully.");
+      } else {
+        toast.error(res?.message || "Unable to submit your outpass right now. Please try again.");
       }
     } catch (err) {
-      toast.error(err.message || "Failed to submit outpass. Please try again.");
+      toast.error(err?.message || "Unable to connect to the server. Please check your internet connection.");
     }
   };
 

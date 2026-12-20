@@ -32,14 +32,16 @@ export default function WardenAnnouncementsPage() {
         message,
         type: "circular",
       });
-      if (res.ok) {
+      if (res?.ok) {
         toast.success("Hostel circular broadcasted successfully!");
         setTitle("");
         setMessage("");
         refetch();
+      } else {
+        toast.error(res?.message || "Failed to broadcast announcement.");
       }
-    } catch {
-      toast.error("Failed to broadcast announcement");
+    } catch (err) {
+      toast.error(err?.message || "Unable to connect to the server. Please check your internet connection.");
     } finally {
       setIsSending(false);
     }

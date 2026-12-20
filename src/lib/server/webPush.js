@@ -264,6 +264,8 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
   let sent = 0;
   let removed = 0;
   let failed = 0;
+  const sentHashes = [];
+  const removedHashes = [];
 
   await Promise.allSettled(
     rows.map(async (row) => {
@@ -280,20 +282,12 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
           }
         );
         sent += 1;
-        await query(
-          `UPDATE push_subscriptions
-           SET last_notified_at = NOW(), last_used_at = NOW()
-           WHERE endpoint_hash = ?`,
-          [row.endpoint_hash]
-        ).catch(() => {});
+        sentHashes.push(row.endpoint_hash);
       } catch (err) {
         const statusCode = err?.statusCode || err?.status;
         if (statusCode === 404 || statusCode === 410) {
           removed += 1;
-          await query(
-            `UPDATE push_subscriptions SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?`,
-            [row.endpoint_hash]
-          ).catch(() => {});
+          removedHashes.push(row.endpoint_hash);
         } else {
           failed += 1;
           // Persist transient failure in MySQL outbox for bounded retry
@@ -316,6 +310,30 @@ async function deliverToRows(rows, payload, targetUserId = "all") {
       }
     })
   );
+
+  // Batch DB status updates into single round-trips in parallel
+  const dbUpdates = [];
+  if (sentHashes.length > 0) {
+    const placeholders = sentHashes.map(() => "?").join(", ");
+    dbUpdates.push(
+      query(
+        `UPDATE push_subscriptions SET last_notified_at = NOW(), last_used_at = NOW() WHERE endpoint_hash IN (${placeholders})`,
+        sentHashes
+      ).catch(() => {})
+    );
+  }
+  if (removedHashes.length > 0) {
+    const placeholders = removedHashes.map(() => "?").join(", ");
+    dbUpdates.push(
+      query(
+        `UPDATE push_subscriptions SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE endpoint_hash IN (${placeholders})`,
+        removedHashes
+      ).catch(() => {})
+    );
+  }
+  if (dbUpdates.length > 0) {
+    await Promise.allSettled(dbUpdates);
+  }
 
   return { sent, removed, failed };
 }
@@ -362,6 +380,15 @@ export async function sendPushToAllStudents(payload) {
 }
 
 export async function processPushOutboxBatch(limit = 25) {
+  if (globalThis.__dmiOutboxRunning) {
+    return { processed: 0, sent: 0, dead: 0, skipped: "already_running" };
+  }
+  const backoffUntil = Number(globalThis.__dmiOutboxBackoffUntil || 0);
+  if (backoffUntil > Date.now()) {
+    return { processed: 0, sent: 0, dead: 0, skipped: "dns_backoff" };
+  }
+
+  globalThis.__dmiOutboxRunning = true;
   try {
     await ensurePushSubscriptionsTable();
     if (!configureWebPush()) return { processed: 0, sent: 0, dead: 0 };
@@ -376,6 +403,9 @@ export async function processPushOutboxBatch(limit = 25) {
        ORDER BY o.created_at ASC
        LIMIT ${safeLimit}`
     );
+
+    // Clear DNS/transient backoff on a successful DB read
+    globalThis.__dmiOutboxBackoffUntil = 0;
 
     let sent = 0;
     let dead = 0;
@@ -418,7 +448,25 @@ export async function processPushOutboxBatch(limit = 25) {
     }
     return { processed: pendingRows?.length || 0, sent, dead };
   } catch (err) {
-    console.warn("[webPush processPushOutboxBatch] Error:", err?.message || err);
+    const code = String(err?.code || "").toUpperCase();
+    const msg = String(err?.message || err);
+    const isTransientDnsOrNet =
+      code === "ENOTFOUND" ||
+      code === "EAI_AGAIN" ||
+      code === "ECONNRESET" ||
+      code === "ETIMEDOUT" ||
+      code === "ECONNREFUSED" ||
+      /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT/i.test(msg);
+
+    if (isTransientDnsOrNet) {
+      // Back off for 5 minutes when DB DNS/network is temporarily unreachable
+      globalThis.__dmiOutboxBackoffUntil = Date.now() + 5 * 60 * 1000;
+      console.warn("[webPush processPushOutboxBatch] Transient DB/DNS unreachable; backing off 5m:", code || msg);
+    } else {
+      console.warn("[webPush processPushOutboxBatch] Error:", msg);
+    }
     return { processed: 0, sent: 0, dead: 0 };
+  } finally {
+    globalThis.__dmiOutboxRunning = false;
   }
 }
