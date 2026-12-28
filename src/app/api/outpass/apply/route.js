@@ -119,123 +119,58 @@ export async function POST(request) {
       }
     }
 
-    // Backend Security Check: Verify student approval status directly from MySQL
-    const studentRows = await query(
-      `SELECT
-         COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
-         u.status
-       FROM users u
-       LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
-       WHERE u.id = ? OR s.student_id = ?
+    // Single consolidated query: verify student account status & fetch full profile (avoids 2 sequential TiDB round-trips)
+    let studentProfileRows = await query(
+      `SELECT s.*, u.email,
+              COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS user_account_status,
+              u.status AS user_status
+       FROM students s
+       LEFT JOIN users u ON u.id = s.id
+       WHERE s.id = ?
        LIMIT 1`,
-      [stuId, stuId]
+      [stuId]
     );
-
-    if (studentRows && studentRows.length > 0) {
-      const acc = (studentRows[0].account_status || "").toUpperCase();
-      if (acc === "PENDING_WARDEN" || acc === "PENDING") {
-        return NextResponse.json(
-          { ok: false, code: "PENDING_APPROVAL", message: "Account is awaiting Warden approval. Outpasses cannot be applied." },
-          { status: 403 }
-        );
-      }
-      if (acc === "REJECTED") {
-        return NextResponse.json(
-          { ok: false, code: "ACCOUNT_REJECTED", message: "Account has been rejected. Outpasses cannot be applied." },
-          { status: 403 }
-        );
-      }
-      if (studentRows[0].status === "Disabled" || studentRows[0].status === "disabled") {
-        return NextResponse.json(
-          { ok: false, code: "ACCOUNT_DISABLED", message: "Account is disabled." },
-          { status: 403 }
-        );
-      }
-    }
-
-    // Idempotency / duplicate check & Local Outpass daily limit check in parallel
-    const idempotencyKey = body.idempotencyKey || body.requestId || body.clientSubmissionId || null;
-
-    const dupPromise = idempotencyKey
-      ? query(
-          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
-           FROM outpasses
-           WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-             AND idempotency_key = ?
-           LIMIT 1`,
-          [stuId, stuId, idempotencyKey]
-        )
-      : query(
-          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
-           FROM outpasses
-           WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-             AND type = ?
-             AND destination = ?
-             AND departure_time = ?
-             AND expected_return_time = ?
-             AND created_at >= NOW() - INTERVAL 5 SECOND
-           LIMIT 1`,
-          [stuId, stuId, passType, body.destination, depTime, retTime]
-        );
-
-    const localLimitPromise =
-      passType === "Local Pass"
-        ? (async () => {
-            const { policies } = await getHostelPolicies();
-            const dailyLimit = Math.max(1, Number(policies.local_outpass_daily_limit || 1));
-            const { startUtc, endUtc, istDateStr } = getIstDayUtcRange(depTime);
-            const rows = await query(
-              `SELECT id, pass_number, status
-               FROM outpasses
-               WHERE (student_id = ? OR student_id = (SELECT id FROM users WHERE id = ? LIMIT 1))
-                 AND type = 'Local Pass'
-                 AND status != 'cancelled'
-                 AND departure_time >= ?
-                 AND departure_time < ?`,
-              [stuId, stuId, startUtc, endUtc]
-            );
-            return { dailyLimit, istDateStr, rows };
-          })()
-        : Promise.resolve(null);
-
-    const [dupRows, localLimitResult] = await Promise.all([dupPromise, localLimitPromise]);
-
-    if (dupRows && dupRows.length > 0) {
-      return NextResponse.json({
-        ok: true,
-        data: dupRows[0],
-        isRetry: true,
-        message: `${passType} application already submitted.`,
-      });
-    }
-
-    if (localLimitResult && localLimitResult.rows && localLimitResult.rows.length >= localLimitResult.dailyLimit) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "LOCAL_DAILY_LIMIT",
-          message: `You can submit at most ${localLimitResult.dailyLimit} Local Outpass application${localLimitResult.dailyLimit === 1 ? "" : "s"} per calendar day (${localLimitResult.istDateStr}).`,
-        },
-        { status: 409 }
+    if (!studentProfileRows || studentProfileRows.length === 0) {
+      studentProfileRows = await query(
+        `SELECT s.*, u.email,
+                COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS user_account_status,
+                u.status AS user_status
+         FROM students s
+         LEFT JOIN users u ON u.id = s.id OR u.id = s.student_id
+         WHERE s.student_id = ?
+         LIMIT 1`,
+        [stuId]
       );
     }
 
-    // Retrieve full student profile from MySQL & enforce 80% profile completion threshold
-    const studentProfileRows = await query(
-      `SELECT s.*, u.email
-       FROM students s
-       LEFT JOIN users u ON u.id = s.id OR u.id = s.student_id
-       WHERE s.student_id = ? OR s.id = ?
-       LIMIT 1`,
-      [stuId, stuId]
-    );
     if (!studentProfileRows || studentProfileRows.length === 0) {
       return NextResponse.json(
         { ok: false, code: "STUDENT_NOT_FOUND", message: "Student profile record not found." },
         { status: 404 }
       );
     }
+
     const studentInfo = studentProfileRows[0];
+    const acc = String(studentInfo.user_account_status || "").toUpperCase();
+    if (acc === "PENDING_WARDEN" || acc === "PENDING") {
+      return NextResponse.json(
+        { ok: false, code: "PENDING_APPROVAL", message: "Account is awaiting Warden approval. Outpasses cannot be applied." },
+        { status: 403 }
+      );
+    }
+    if (acc === "REJECTED") {
+      return NextResponse.json(
+        { ok: false, code: "ACCOUNT_REJECTED", message: "Account has been rejected. Outpasses cannot be applied." },
+        { status: 403 }
+      );
+    }
+    if (studentInfo.user_status === "Disabled" || studentInfo.user_status === "disabled") {
+      return NextResponse.json(
+        { ok: false, code: "ACCOUNT_DISABLED", message: "Account is disabled." },
+        { status: 403 }
+      );
+    }
+
     if (String(studentInfo.hostel_occupancy_status || "ACTIVE").toUpperCase() === "VACATED") {
       return NextResponse.json(
         {
@@ -261,6 +196,85 @@ export async function POST(request) {
       );
     }
 
+    const canonicalStudentId = studentInfo.id || stuId;
+
+    // Idempotency / duplicate check & Local Outpass daily limit check in parallel
+    const idempotencyKey = body.idempotencyKey || body.requestId || body.clientSubmissionId || null;
+
+    const dupPromise = idempotencyKey
+      ? query(
+          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
+           FROM outpasses
+           WHERE student_id = ?
+             AND idempotency_key = ?
+           LIMIT 1`,
+          [canonicalStudentId, idempotencyKey]
+        )
+      : query(
+          `SELECT id, pass_number, status, overall_status, departure_time, expected_return_time, destination, type
+           FROM outpasses
+           WHERE student_id = ?
+             AND type = ?
+             AND destination = ?
+             AND departure_time = ?
+             AND expected_return_time = ?
+             AND created_at >= NOW() - INTERVAL 5 SECOND
+           LIMIT 1`,
+          [canonicalStudentId, passType, body.destination, depTime, retTime]
+        );
+
+    const localLimitPromise =
+      passType === "Local Pass"
+        ? (async () => {
+            const { policies } = await getHostelPolicies();
+            const dailyLimit = Math.max(1, Number(policies.local_outpass_daily_limit || 1));
+            const { startUtc, endUtc, istDateStr } = getIstDayUtcRange(depTime);
+            const rows = await query(
+              `SELECT id, pass_number, status
+               FROM outpasses
+               WHERE student_id = ?
+                 AND type = 'Local Pass'
+                 AND status != 'cancelled'
+                 AND departure_time >= ?
+                 AND departure_time < ?`,
+              [canonicalStudentId, startUtc, endUtc]
+            );
+            return { dailyLimit, istDateStr, rows };
+          })()
+        : Promise.resolve(null);
+
+    const [dupRows, localLimitResult] = await Promise.all([dupPromise, localLimitPromise]);
+
+    if (dupRows && dupRows.length > 0) {
+      const existing = dupRows[0];
+      return NextResponse.json({
+        ok: true,
+        data: {
+          ...existing,
+          studentId: canonicalStudentId,
+          student_id: canonicalStudentId,
+          passNumber: existing.pass_number,
+          outpass_type: existing.type,
+          departureTime: existing.departure_time,
+          expectedReturnTime: existing.expected_return_time,
+          overallStatus: existing.overall_status,
+        },
+        isRetry: true,
+        message: `${passType} application already submitted.`,
+      });
+    }
+
+    if (localLimitResult && localLimitResult.rows && localLimitResult.rows.length >= localLimitResult.dailyLimit) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "LOCAL_DAILY_LIMIT",
+          message: `You can submit at most ${localLimitResult.dailyLimit} Local Outpass application${localLimitResult.dailyLimit === 1 ? "" : "s"} per calendar day (${localLimitResult.istDateStr}).`,
+        },
+        { status: 409 }
+      );
+    }
+
     const passId = `OP-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     // Outpass Number (P + YY + sequence) is generated only upon final approval.
     const passNumber = null;
@@ -276,15 +290,18 @@ export async function POST(request) {
 
     const workflowType = isHome ? "HOME" : "LOCAL";
 
-    // Holiday Outpass Auto-Approval (strictly for eligible Home Passes during active Holiday Mode)
+    // Holiday Outpass Auto-Approval & Reviewer Resolution in parallel for Home Pass
     const studentHostelScope = resolveStudentHostel(studentInfo);
-    const activeHolidayConfig = isHome
-      ? await findActiveHolidayConfigForPass({
-          hostelScope: studentHostelScope,
-          departureTime: depTime,
-          submissionTime: new Date(),
-        })
-      : null;
+    const [activeHolidayConfig, reviewers] = isHome
+      ? await Promise.all([
+          findActiveHolidayConfigForPass({
+            hostelScope: studentHostelScope,
+            departureTime: depTime,
+            submissionTime: new Date(),
+          }),
+          resolveHomeOutpassReviewers({ year, department }),
+        ])
+      : [null, null];
 
     if (isHome && activeHolidayConfig) {
       await Promise.all([
@@ -459,8 +476,7 @@ export async function POST(request) {
     let assignedHodUserId = null;
     let assignedAt = null;
 
-    if (isHome) {
-      const reviewers = await resolveHomeOutpassReviewers({ year, department });
+    if (isHome && reviewers) {
       assignedStaffUserId = reviewers.staffUserId;
       assignedHodUserId = reviewers.hodUserId;
       assignedAt = new Date();
@@ -515,130 +531,132 @@ export async function POST(request) {
       ]
     );
 
-    // Record in MySQL pass_timeline
+    // Record in MySQL pass_timeline & outpass_approval_history in parallel
     const isEmergencyPass = Boolean(body.emergency);
-    await query(
-      `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
-       VALUES (?, 'submitted', ?, ?, ?, NOW())`,
-      [
-        passId,
-        isEmergencyPass ? "Emergency Medical Pass Submitted" : "Outpass Request Submitted",
-        studentInfo.name || "Student",
-        isEmergencyPass
-          ? `URGENT MEDICAL: ${body.reason || "Medical Appointment / Hospital Emergency"}`
-          : (body.reason || "Standard student request"),
-      ]
-    ).catch(() => {});
-
-    // Record immutable submission in outpass_approval_history
-    await recordApprovalHistory({
-      outpassId: passId,
-      actorUserId: stuId,
-      actorName: studentName,
-      actorRole: "student",
-      action: "SUBMITTED",
-      previousStatus: null,
-      newStatus: overallStatus,
-      remarks: body.reason || "Outpass application submitted",
-    });
-
-    // Add Student Notification in MySQL (idempotent)
-    await insertNotificationIdempotent({
-      userId: stuId,
-      title: isEmergencyPass ? "Urgent Emergency Pass Submitted" : `${passType} Submitted`,
-      message: isEmergencyPass
-        ? `Your emergency medical pass to ${body.destination} has been submitted with high priority for urgent Warden review.`
-        : isHome
-        ? `Your Home Pass to ${body.destination} has been submitted and routed to your Staff Advisor, HOD, and Hostel Warden.`
-        : `Your ${passType} to ${body.destination} has been submitted and is awaiting Warden approval.`,
-      type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
-      passId,
-      eventKey: `SUBMIT:${passId}:STUDENT`,
-    });
-
-    const pushTasks = [];
-
-    // Notify Assigned Staff Reviewer for Home Outpass
-    if (isHome && assignedStaffUserId) {
-      await insertNotificationIdempotent({
-        userId: assignedStaffUserId,
-        title: `New Home Outpass: ${studentName}`,
-        message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination} awaiting your recommendation.`,
-        type: "pass_submitted",
-        passId,
-        eventKey: `SUBMIT:${passId}:STAFF`,
-      });
-      pushTasks.push(
-        sendPushToUser(assignedStaffUserId, {
-          title: `New Home Outpass: ${studentName}`,
-          body: `${department} Year ${year} · To ${body.destination}`,
-          type: "pass_submitted",
+    await Promise.all([
+      query(
+        `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
+         VALUES (?, 'submitted', ?, ?, ?, NOW())`,
+        [
           passId,
-          url: "/staff/requests",
-          eventKey: `SUBMIT:${passId}:STAFF`,
-        }).catch(() => {})
-      );
-    }
+          isEmergencyPass ? "Emergency Medical Pass Submitted" : "Outpass Request Submitted",
+          studentInfo.name || "Student",
+          isEmergencyPass
+            ? `URGENT MEDICAL: ${body.reason || "Medical Appointment / Hospital Emergency"}`
+            : (body.reason || "Standard student request"),
+        ]
+      ).catch(() => {}),
+      recordApprovalHistory({
+        outpassId: passId,
+        actorUserId: stuId,
+        actorName: studentName,
+        actorRole: "student",
+        action: "SUBMITTED",
+        previousStatus: null,
+        newStatus: overallStatus,
+        remarks: body.reason || "Outpass application submitted",
+      }),
+    ]);
 
-    // Notify Assigned HOD Reviewer for Home Outpass
-    if (isHome && assignedHodUserId) {
-      await insertNotificationIdempotent({
-        userId: assignedHodUserId,
-        title: `New Home Outpass: ${studentName}`,
-        message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination}.`,
-        type: "pass_submitted",
-        passId,
-        eventKey: `SUBMIT:${passId}:HOD`,
-      });
-      pushTasks.push(
-        sendPushToUser(assignedHodUserId, {
-          title: `New Home Outpass: ${studentName}`,
-          body: `${department} Year ${year} · To ${body.destination}`,
-          type: "pass_submitted",
-          passId,
-          url: "/hod/requests",
-          eventKey: `SUBMIT:${passId}:HOD`,
-        }).catch(() => {})
-      );
-    }
-
-    // Notify appropriate Hostel Warden(s) immediately upon submission
-    const wardenIds = await getWardenRecipientsForStudent(studentInfo);
-    await Promise.all(
-      wardenIds.map(async (wId) => {
+    // Run non-blocking in-app & push notifications after response is sent
+    after(async () => {
+      try {
         await insertNotificationIdempotent({
-          userId: wId,
-          title: isEmergencyPass
-            ? `URGENT: Emergency Medical Pass - ${studentName}`
-            : `New ${passType}: ${studentName}`,
+          userId: stuId,
+          title: isEmergencyPass ? "Urgent Emergency Pass Submitted" : `${passType} Submitted`,
           message: isEmergencyPass
-            ? `Urgent Medical / Hospital pass requested by ${studentName} to ${body.destination}. Requires immediate clearance.`
-            : `${studentName} (${department} - Year ${year}) submitted a ${passType} to ${body.destination}.`,
+            ? `Your emergency medical pass to ${body.destination} has been submitted with high priority for urgent Warden review.`
+            : isHome
+            ? `Your Home Pass to ${body.destination} has been submitted and routed to your Staff Advisor, HOD, and Hostel Warden.`
+            : `Your ${passType} to ${body.destination} has been submitted and is awaiting Warden approval.`,
           type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
           passId,
-          eventKey: `SUBMIT:${passId}:WARDEN`,
+          eventKey: `SUBMIT:${passId}:STUDENT`,
         });
-        pushTasks.push(
-          sendPushToUser(wId, {
-            title: isEmergencyPass
-              ? `URGENT: Emergency Pass - ${studentName}`
-              : `New ${passType}: ${studentName}`,
-            body: `${department} Year ${year} · To ${body.destination}`,
-            type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+
+        const pushTasks = [];
+
+        if (isHome && assignedStaffUserId) {
+          await insertNotificationIdempotent({
+            userId: assignedStaffUserId,
+            title: `New Home Outpass: ${studentName}`,
+            message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination} awaiting your recommendation.`,
+            type: "pass_submitted",
             passId,
-            url: "/warden/approvals",
-            eventKey: `SUBMIT:${passId}:WARDEN:${wId}`,
-          }).catch(() => {})
+            eventKey: `SUBMIT:${passId}:STAFF`,
+          });
+          pushTasks.push(
+            sendPushToUser(assignedStaffUserId, {
+              title: `New Home Outpass: ${studentName}`,
+              body: `${department} Year ${year} · To ${body.destination}`,
+              type: "pass_submitted",
+              passId,
+              url: "/staff/requests",
+              eventKey: `SUBMIT:${passId}:STAFF`,
+            }).catch(() => {})
+          );
+        }
+
+        if (isHome && assignedHodUserId) {
+          await insertNotificationIdempotent({
+            userId: assignedHodUserId,
+            title: `New Home Outpass: ${studentName}`,
+            message: `Resident ${studentName} (${department} - Year ${year}) has submitted a Home Outpass to ${body.destination}.`,
+            type: "pass_submitted",
+            passId,
+            eventKey: `SUBMIT:${passId}:HOD`,
+          });
+          pushTasks.push(
+            sendPushToUser(assignedHodUserId, {
+              title: `New Home Outpass: ${studentName}`,
+              body: `${department} Year ${year} · To ${body.destination}`,
+              type: "pass_submitted",
+              passId,
+              url: "/hod/requests",
+              eventKey: `SUBMIT:${passId}:HOD`,
+            }).catch(() => {})
+          );
+        }
+
+        const wardenIds = await getWardenRecipientsForStudent(studentInfo);
+        await Promise.all(
+          wardenIds.map(async (wId) => {
+            await insertNotificationIdempotent({
+              userId: wId,
+              title: isEmergencyPass
+                ? `URGENT: Emergency Medical Pass - ${studentName}`
+                : `New ${passType}: ${studentName}`,
+              message: isEmergencyPass
+                ? `Urgent Medical / Hospital pass requested by ${studentName} to ${body.destination}. Requires immediate clearance.`
+                : `${studentName} (${department} - Year ${year}) submitted a ${passType} to ${body.destination}.`,
+              type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+              passId,
+              eventKey: `SUBMIT:${passId}:WARDEN`,
+            });
+            pushTasks.push(
+              sendPushToUser(wId, {
+                title: isEmergencyPass
+                  ? `URGENT: Emergency Pass - ${studentName}`
+                  : `New ${passType}: ${studentName}`,
+                body: `${department} Year ${year} · To ${body.destination}`,
+                type: isEmergencyPass ? "emergency_pass" : "pass_submitted",
+                passId,
+                url: "/warden/approvals",
+                eventKey: `SUBMIT:${passId}:WARDEN:${wId}`,
+              }).catch(() => {})
+            );
+          })
         );
-      })
-    );
 
-    if (pushTasks.length > 0) {
-      after(async () => {
-        await Promise.allSettled(pushTasks);
-      });
-    }
+        if (pushTasks.length > 0) {
+          await Promise.allSettled(pushTasks);
+        }
+      } catch (notifErr) {
+        console.warn("[API apply] Background notification error:", notifErr?.message);
+      }
+    });
 
+    const nowIso = new Date().toISOString();
     const createdRecord = {
       id: passId,
       pass_number: passNumber,
@@ -653,15 +671,28 @@ export async function POST(request) {
       roomNumber: roomNumber || "305",
       outpass_type: passType,
       type: passType,
+      workflowType,
+      workflow_type: workflowType,
       destination: body.destination,
+      reason: body.reason || "General outpass",
+      fromTime: depTime,
       departure_time: depTime,
       departureTime: depTime,
+      toTime: retTime,
       expected_return_time: retTime,
       expectedReturnTime: retTime,
       overall_status: overallStatus,
-      status: overallStatus,
+      overallStatus: overallStatus,
+      status: "pending",
+      emergency: Boolean(body.emergency),
+      staffApprovalStatus,
+      hodApprovalStatus,
+      wardenApprovalStatus,
       assigned_staff_user_id: assignedStaffUserId,
       assigned_hod_user_id: assignedHodUserId,
+      appliedAt: nowIso,
+      createdAt: nowIso,
+      created_at: nowIso,
     };
 
     return NextResponse.json({

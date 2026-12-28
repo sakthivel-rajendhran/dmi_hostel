@@ -156,7 +156,7 @@ export function StudentShell({ children }) {
         isCollapsed ? "w-[76px]" : "w-[264px]"
       )}
     >
-      <div>
+      <div className="flex flex-col min-h-0 flex-1">
         {/* Brand Header */}
         <div
           className={cn(
@@ -185,7 +185,7 @@ export function StudentShell({ children }) {
         </div>
 
         {/* Navigation list */}
-        <nav className="p-3 space-y-1.5" aria-label="Student Navigation">
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1.5" aria-label="Student Navigation">
           {STUDENT_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -221,7 +221,7 @@ export function StudentShell({ children }) {
       </div>
 
       {/* Sidebar Footer */}
-      <div className="p-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+      <div className="shrink-0 p-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
         {/* Student Mini Card */}
         <div
           className={cn(
@@ -265,8 +265,8 @@ export function StudentShell({ children }) {
     <div className="min-h-dvh flex flex-col md:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 relative overflow-x-clip">
       <SoftBackground />
 
-      {/* 1. DESKTOP & TABLET SIDEBAR (Hidden on phone <768px) */}
-      <div className="hidden md:block shrink-0 sticky top-0 h-screen z-40">
+      {/* 1. DESKTOP & TABLET SIDEBAR (Hidden on phone <768px; fixed full viewport height) */}
+      <div className="hidden md:block md:fixed md:top-0 md:left-0 md:h-dvh md:z-40">
         {sidebarContent}
       </div>
 
@@ -366,7 +366,12 @@ export function StudentShell({ children }) {
       )}
 
       {/* 3. MAIN COLUMN */}
-      <div className="flex-1 flex flex-col min-w-0 w-full relative">
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0 w-full relative transition-[padding] duration-300",
+          isCollapsed ? "md:pl-[76px]" : "md:pl-[264px]"
+        )}
+      >
         {/* MOBILE APP BAR (<768px: sticky 56px app bar with Hamburger) */}
         <header className="md:hidden sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3.5 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">

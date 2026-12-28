@@ -29,15 +29,26 @@ export function AppProviders({ children }) {
       })
   );
 
-  // Clear query cache on user logout
+  // Clear query cache on user logout or same-tab account switch
   useEffect(() => {
     const handleStorageChange = (e) => {
       if (e.key === "dmi_auth_session_v2" && !e.newValue) {
         queryClient.clear();
       }
     };
+    const handleSessionUpdated = (e) => {
+      if (e?.detail?.loggedOut) {
+        queryClient.clear();
+      } else if (e?.detail?.user) {
+        queryClient.invalidateQueries();
+      }
+    };
     window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
+    window.addEventListener("dmi_session_updated", handleSessionUpdated);
+    return () => {
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("dmi_session_updated", handleSessionUpdated);
+    };
   }, [queryClient]);
 
   return (

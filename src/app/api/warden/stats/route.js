@@ -59,7 +59,7 @@ export async function GET(request) {
               THEN o.student_id
             END) AS homeOut
           FROM outpasses o
-          JOIN students s ON (s.student_id = o.student_id OR s.id = o.student_id)
+          JOIN students s ON s.id = o.student_id
           WHERE 1=1 ${hostelFilter}
         ) oAgg`,
           complaintParams
@@ -69,7 +69,7 @@ export async function GET(request) {
           o.id, o.pass_number, o.type, o.status, o.destination, o.created_at, o.updated_at,
           s.name AS student_name, s.student_id
          FROM outpasses o
-         LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
+         LEFT JOIN students s ON s.id = o.student_id
          WHERE 1=1 ${hostelFilter}
          ORDER BY o.updated_at DESC
          LIMIT 6`

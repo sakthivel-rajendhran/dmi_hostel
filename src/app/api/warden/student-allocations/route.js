@@ -5,6 +5,7 @@ import {
   resolveStudentHostel,
   formatHostelLabel,
 } from "@/lib/auth/wardenSession.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 /** GET /api/warden/student-allocations
  *  Returns all students with their latest allocation decision info.
@@ -25,41 +26,40 @@ export async function GET(request) {
     const params = [];
 
     // Require authenticated Warden, Correspondent, or Admin session
-    let wardenHostel = "ALL";
-    const rawCookie = request.cookies.get("dmi_session")?.value;
-    let parsedSession = null;
-    if (rawCookie) {
-      try {
-        parsedSession = JSON.parse(rawCookie);
-      } catch {
-        try {
-          parsedSession = JSON.parse(decodeURIComponent(rawCookie));
-        } catch {
-          parsedSession = null;
-        }
-      }
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code, message: verification.message || "Forbidden: Warden or Administrator session required." },
+        { status: verification.status || 401 }
+      );
     }
 
+    const parsedSession = verification.session;
     const sessionRole = String(parsedSession?.role || "").toLowerCase();
     if (!parsedSession?.id || !["warden", "correspondent", "admin"].includes(sessionRole)) {
       return NextResponse.json(
         { ok: false, message: "Forbidden: Warden or Administrator session required." },
-        { status: parsedSession?.id ? 403 : 401 }
+        { status: 403 }
       );
     }
 
+    let wardenHostel = "ALL";
     if (sessionRole === "warden") {
-      const wRows = await query(
-        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
-        [String(parsedSession.id).trim()]
-      );
-      if (!wRows?.length) {
-        return NextResponse.json(
-          { ok: false, message: "Forbidden: Warden account not found." },
-          { status: 403 }
+      if (verification.user?.assigned_hostel !== undefined) {
+        wardenHostel = normalizeHostelScope(verification.user.assigned_hostel);
+      } else {
+        const wRows = await query(
+          `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+          [String(parsedSession.id).trim()]
         );
+        if (!wRows?.length) {
+          return NextResponse.json(
+            { ok: false, message: "Forbidden: Warden account not found." },
+            { status: 403 }
+          );
+        }
+        wardenHostel = normalizeHostelScope(wRows[0].assigned_hostel);
       }
-      wardenHostel = normalizeHostelScope(wRows[0].assigned_hostel);
     }
 
     if (wardenHostel === "BOYS") {

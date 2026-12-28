@@ -33,36 +33,48 @@ export async function GET(request) {
 
     // Strict account-level isolation: never trust client-supplied userId/studentId
     if (role === "student") {
-      whereClauses.push("(user_id = ? OR user_id = ? OR user_id = 'all')");
-      params.push(authUserId, sessionId);
+      if (authUserId === sessionId) {
+        whereClauses.push("(n.user_id = ? OR n.user_id = 'all')");
+        params.push(authUserId);
+      } else {
+        whereClauses.push("(n.user_id = ? OR n.user_id = ? OR n.user_id = 'all')");
+        params.push(authUserId, sessionId);
+      }
     } else if (scope === "announcements" && ["warden", "correspondent", "admin"].includes(role)) {
-      whereClauses.push("(type IN ('circular', 'announcement') AND (user_id = ? OR user_id = ? OR user_id = 'all'))");
+      whereClauses.push("(n.type IN ('circular', 'announcement') AND (n.user_id = ? OR n.user_id = ? OR n.user_id = 'all'))");
       params.push(authUserId, sessionId);
     } else {
       // Warden (Boys vs Girls), Staff, HOD, Correspondent strictly see only their own account notifications
-      whereClauses.push("(user_id = ? OR user_id = ?)");
+      whereClauses.push("(n.user_id = ? OR n.user_id = ?)");
       params.push(authUserId, sessionId);
     }
 
     if (unreadOnly) {
-      whereClauses.push("is_read = 0");
+      whereClauses.push("((n.is_read = 0 AND n.user_id != 'all') OR (n.user_id = 'all' AND nr.notification_id IS NULL))");
     }
 
     if (category && category !== "all") {
-      whereClauses.push("type = ?");
+      whereClauses.push("n.type = ?");
       params.push(category);
     }
 
     const whereSQL = whereClauses.length ? "WHERE " + whereClauses.join(" AND ") : "";
     const sql = `
-      SELECT id, user_id, title, message, type, is_read, pass_id, created_at
-      FROM notifications
+      SELECT n.id, n.user_id, n.title, n.message, n.type,
+             CASE
+               WHEN n.user_id = 'all' THEN (nr.notification_id IS NOT NULL)
+               ELSE (n.is_read = 1 OR nr.notification_id IS NOT NULL)
+             END AS is_read,
+             n.pass_id, n.created_at
+      FROM notifications n
+      LEFT JOIN notification_reads nr
+        ON nr.notification_id = n.id AND nr.user_id = ?
       ${whereSQL}
-      ORDER BY created_at DESC
+      ORDER BY n.created_at DESC
       LIMIT 100
     `;
 
-    const rows = await perf.trackDb(() => query(sql, params));
+    const rows = await perf.trackDb(() => query(sql, [authUserId, ...params]));
 
     const data = rows.map((r) => ({
       id: r.id,

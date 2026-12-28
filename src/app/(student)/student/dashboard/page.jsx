@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Ticket,
@@ -13,6 +13,8 @@ import {
   MapPin,
   AlertTriangle,
   CheckCheck,
+  Ban,
+  User,
 } from "lucide-react";
 import  { useAuth } from "@/hooks/use-auth.js";
 import { useStudentPasses, useMyActivePass } from "@/hooks/queries/usePasses.js";
@@ -24,7 +26,7 @@ import { Avatar } from "@/components/ui/Avatar.jsx";
 import { Skeleton } from "@/components/ui/Skeleton.jsx";
 import { ProfileCompletenessBanner } from "@/components/student/ProfileCompletenessBanner.jsx";
 import StudentGreetingCard from "@/components/student/StudentGreetingCard.jsx";
-import { formatDateTime } from "@/lib/utils/format.js";
+import { formatDateTime, formatIstDateTime, formatOverdueDuration } from "@/lib/utils/format.js";
 import { PASS_STATUSES } from "@/config/status.js";
 import { getMovementStatus, MOVEMENT_STATES } from "@/lib/utils/movementStatus.js";
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,64 +35,136 @@ import { cn } from "@/lib/utils/cn.js";
 
 /* ─────────────────────────── Active Pass Card ─────────────────────────── */
 
-function ActivePassCard({ pass }) {
+function ActivePassCard({ pass, user }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const movementStatus = pass.movementStatus || getMovementStatus(pass);
+
+  const isHomePass =
+    String(pass.type || pass.outpass_type || "").toLowerCase().includes("home") ||
+    String(pass.workflowType || pass.workflow_type || "").toUpperCase() === "HOME";
+
+  const departureMs =
+    pass.departureTime || pass.fromTime
+      ? new Date(pass.departureTime || pass.fromTime).getTime()
+      : null;
+
+  const expectedReturnMs =
+    pass.expectedReturnTime || pass.toTime
+      ? new Date(pass.expectedReturnTime || pass.toTime).getTime()
+      : null;
+
+  const istDateFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+  const isLocalDifferentDayPast =
+    !isHomePass &&
+    movementStatus === MOVEMENT_STATES.NOT_EXITED &&
+    departureMs !== null &&
+    departureMs < nowMs &&
+    istDateFmt.format(new Date(departureMs)) !== istDateFmt.format(new Date(nowMs));
+
+  const isExitWindowNotOpen =
+    movementStatus === MOVEMENT_STATES.NOT_EXITED &&
+    departureMs !== null &&
+    nowMs < departureMs;
+
+  const isExitWindowExpired =
+    movementStatus === MOVEMENT_STATES.NOT_EXITED &&
+    ((expectedReturnMs !== null && nowMs >= expectedReturnMs) || isLocalDifferentDayPast);
+
+  const isOverdue =
+    movementStatus === MOVEMENT_STATES.OUTSIDE_CAMPUS &&
+    expectedReturnMs !== null &&
+    expectedReturnMs <= nowMs;
+
+  const effectiveChipStatus =
+    movementStatus === MOVEMENT_STATES.EXPIRED || isExitWindowExpired
+      ? PASS_STATUSES.EXPIRED
+      : isOverdue
+      ? PASS_STATUSES.OVERDUE
+      : movementStatus === MOVEMENT_STATES.RETURNED && pass.isLate
+      ? PASS_STATUSES.RETURNED_LATE
+      : pass.status;
+
+  useEffect(() => {
+    const needsTimer =
+      movementStatus === MOVEMENT_STATES.OUTSIDE_CAMPUS ||
+      movementStatus === MOVEMENT_STATES.NOT_EXITED;
+    if (!needsTimer) return;
+    const syncNow = () => setNowMs(Date.now());
+    const initTimer = setTimeout(syncNow, 0);
+    const interval = setInterval(syncNow, 15000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") syncNow();
+    };
+    window.addEventListener("focus", syncNow);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [movementStatus, pass.departureTime, pass.expectedReturnTime, pass.toTime]);
+
+  const overdueText = isOverdue ? formatOverdueDuration(expectedReturnMs, nowMs) : "";
+
+  const photoSrc = pass.photoUrl || pass.studentPhoto || user?.photoUrl || null;
+  const displayName = pass.studentName || user?.name || "Student";
+  const displayReg = pass.regNo || pass.studentId || user?.regNo || user?.studentId || "";
+  const displayDept = pass.department || user?.department || "—";
+  const displayYear = pass.year || user?.year || "—";
+  const displayRoom = pass.roomNumber || pass.room || user?.roomNumber || "—";
+
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 dark:border-blue-900/40 bg-white/95 dark:bg-slate-900/95 shadow-sm transition-all duration-300">
-      {/* College Main Gate Photograph Layer - Enhanced Visibility */}
-      <div
-        className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-38 dark:opacity-42 pointer-events-none"
-        style={{ backgroundImage: "url('/images/college-gate.jpg')" }}
-        aria-hidden="true"
-      />
-
-      {/* Subtle Navy-Blue & Light Overlay (Preserves strong text contrast & blue dashboard identity) */}
-      <div
-        className="absolute inset-0 bg-gradient-to-br from-indigo-50/65 via-white/70 to-blue-50/55 dark:from-slate-900/80 dark:via-slate-900/75 dark:to-indigo-950/70 pointer-events-none"
-        aria-hidden="true"
-      />
-
-      {/* Elegant Top Accent Strip */}
+    <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 dark:border-blue-900/40 bg-white dark:bg-slate-900 shadow-sm transition-all duration-300">
       <div
         className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-primary via-blue-500 to-indigo-500"
         aria-hidden="true"
       />
 
-      <div className="relative z-10 p-4 sm:p-5 space-y-3">
-        {/* Header: Pass Number + Type + Status */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
-              {pass.passNumber || pass.id}
-            </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100/90 dark:bg-slate-800 font-semibold text-slate-600 dark:text-slate-300 backdrop-blur-xs">
-              {pass.type}
-            </span>
+      <div className="relative z-10 p-4 sm:p-5 space-y-2.5">
+        {/* Top Section: Larger Student Photo (76x76), Identity & Approval Status */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            {photoSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={photoSrc}
+                alt={displayName}
+                className="w-[72px] h-[72px] sm:w-[76px] sm:h-[76px] rounded-xl object-cover object-center border border-slate-200 dark:border-slate-700 bg-slate-100 shrink-0"
+              />
+            ) : (
+              <div className="w-[72px] h-[72px] sm:w-[76px] sm:h-[76px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 flex items-center justify-center shrink-0">
+                <User className="w-7 h-7" />
+              </div>
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                {displayName}
+              </p>
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+                {displayReg} · {displayDept} · Yr {displayYear} · Rm {displayRoom}
+              </p>
+              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800 font-semibold text-blue-700 dark:text-blue-300">
+                  {pass.type}
+                </span>
+                <span className="font-mono text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                  {pass.passNumber || pass.id}
+                </span>
+              </div>
+            </div>
           </div>
-          <StatusChip status={pass.status} />
+          <StatusChip status={effectiveChipStatus} className="shrink-0 text-[10px] px-2.5 py-0.5" />
         </div>
 
-        {/* Destination */}
-        <div>
-          <div className="flex items-center gap-1.5 text-slate-900 dark:text-white font-bold text-sm sm:text-base">
-            <MapPin className="w-4 h-4 text-primary shrink-0" />
-            <span className="line-clamp-1">{pass.destination}</span>
-          </div>
-          {pass.reason && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5 ml-[22px]">
-              {pass.reason}
-            </p>
-          )}
-        </div>
-
-        {/* Timings */}
-        <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/75 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 backdrop-blur-xs text-xs">
+        {/* Time Section: Two Equal Columns in Asia/Kolkata */}
+        <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 text-xs">
           <div>
             <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 block">
               Exit Time
             </span>
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              {formatDateTime(pass.departureTime || pass.fromTime, "dd MMM, hh:mm a")}
+              {formatIstDateTime(pass.departureTime || pass.fromTime)}
             </span>
           </div>
           <div>
@@ -98,24 +172,75 @@ function ActivePassCard({ pass }) {
               Expected Return
             </span>
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              {formatDateTime(pass.expectedReturnTime || pass.toTime, "dd MMM, hh:mm a")}
+              {formatIstDateTime(pass.expectedReturnTime || pass.toTime)}
             </span>
           </div>
         </div>
 
-        {/* Actions - State-Aware Gate Scanning Actions */}
-        <div className="flex gap-2 pt-1">
+        {/* Live Overdue Timer */}
+        {isOverdue && overdueText && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800/60 text-xs">
+            <span className="font-bold text-orange-800 dark:text-orange-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              OVERDUE
+            </span>
+            <span className="font-semibold text-orange-700 dark:text-orange-300">{overdueText}</span>
+          </div>
+        )}
+
+        {/* Pre-Exit Time notice for Home & Local Outpass */}
+        {isExitWindowNotOpen && (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Exit scanning available from{" "}
+              {new Intl.DateTimeFormat("en-IN", {
+                timeZone: "Asia/Kolkata",
+                ...(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(departureMs)) !==
+                new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(nowMs))
+                  ? { day: "numeric", month: "short" }
+                  : {}),
+                hour: "numeric",
+                minute: "2-digit",
+                hour12: true,
+              }).format(new Date(departureMs))}
+            </span>
+          </div>
+        )}
+
+        {/* Bottom Actions */}
+        <div className="flex gap-2 pt-0.5">
           {movementStatus === MOVEMENT_STATES.RETURNED ? (
             <div className="flex-1 py-1.5 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold text-center flex items-center justify-center gap-1.5">
               <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>PASS COMPLETED</span>
             </div>
+          ) : movementStatus === MOVEMENT_STATES.EXPIRED || isExitWindowExpired ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled
+              className="flex-1 text-xs font-bold opacity-60 cursor-not-allowed"
+              iconLeft={Ban}
+            >
+              Scan to OUT Disabled
+            </Button>
           ) : movementStatus === MOVEMENT_STATES.OUTSIDE_CAMPUS ? (
             <Link href="/student/scan" className="flex-1">
               <Button variant="primary" size="sm" className="w-full text-xs font-bold shadow-xs cursor-pointer" iconLeft={QrCode}>
-                Scan at Gate to RE-ENTER
+                Scan to IN
               </Button>
             </Link>
+          ) : movementStatus === MOVEMENT_STATES.NOT_EXITED && isExitWindowNotOpen ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled
+              className="flex-1 text-xs font-bold opacity-60 cursor-not-allowed"
+              iconLeft={Clock}
+            >
+              Scan to OUT
+            </Button>
           ) : movementStatus === MOVEMENT_STATES.NOT_EXITED ? (
             <Link href="/student/scan" className="flex-1">
               <Button variant="primary" size="sm" className="w-full text-xs font-bold shadow-xs cursor-pointer" iconLeft={QrCode}>
@@ -271,7 +396,7 @@ export default function StudentDashboardPage() {
           {activeLoading ? (
             <Skeleton className="h-48 w-full rounded-2xl" />
           ) : activePass ? (
-            <ActivePassCard pass={activePass} />
+            <ActivePassCard pass={activePass} user={user} />
           ) : (
             <Card className="p-6 text-center border-dashed border-2 border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40">
               <div className="flex flex-col items-center justify-center py-3">

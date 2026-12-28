@@ -65,10 +65,45 @@ export async function GET(request) {
     }
 
     const cleanId = String(studentId).trim();
-    const rows = await query(
-      "SELECT photo_data, mime_type, file_size, updated_at FROM student_photos WHERE student_id = ? OR user_id = ? LIMIT 1",
-      [cleanId, cleanId]
+    const ifNoneMatch = request.headers.get("if-none-match");
+
+    // If client sent If-None-Match, check updated_at only to avoid transferring MEDIUMBLOB on 304
+    if (ifNoneMatch) {
+      let metaRows = await query(
+        "SELECT updated_at FROM student_photos WHERE student_id = ? LIMIT 1",
+        [cleanId]
+      );
+      if (!metaRows || metaRows.length === 0) {
+        metaRows = await query(
+          "SELECT updated_at FROM student_photos WHERE user_id = ? LIMIT 1",
+          [cleanId]
+        );
+      }
+      if (metaRows && metaRows.length > 0) {
+        const etag = `"${cleanId}-${new Date(metaRows[0].updated_at).getTime()}"`;
+        if (ifNoneMatch === etag) {
+          return new NextResponse(null, {
+            status: 304,
+            headers: {
+              "Cache-Control": "private, max-age=300, must-revalidate",
+              "ETag": etag,
+            },
+          });
+        }
+      }
+    }
+
+    // Fast-path unique student_id lookup (Point_Get) avoids IndexMerge penalty from OR
+    let rows = await query(
+      "SELECT photo_data, mime_type, file_size, updated_at FROM student_photos WHERE student_id = ? LIMIT 1",
+      [cleanId]
     );
+    if (!rows || rows.length === 0) {
+      rows = await query(
+        "SELECT photo_data, mime_type, file_size, updated_at FROM student_photos WHERE user_id = ? LIMIT 1",
+        [cleanId]
+      );
+    }
 
     if (!rows || rows.length === 0 || !rows[0].photo_data) {
       // Return placeholder SVG if accept header includes image/ or requested by <img>
@@ -92,6 +127,17 @@ export async function GET(request) {
     }
 
     const photo = rows[0];
+    const etag = `"${cleanId}-${new Date(photo.updated_at).getTime()}"`;
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          "Cache-Control": "private, max-age=300, must-revalidate",
+          "ETag": etag,
+        },
+      });
+    }
+
     const mimeType = photo.mime_type || "image/jpeg";
     const buffer = Buffer.isBuffer(photo.photo_data)
       ? photo.photo_data
@@ -102,8 +148,8 @@ export async function GET(request) {
       headers: {
         "Content-Type": mimeType,
         "Content-Length": String(buffer.length),
-        "Cache-Control": "private, no-cache, must-revalidate",
-        "ETag": `"${cleanId}-${new Date(photo.updated_at).getTime()}"`,
+        "Cache-Control": "private, max-age=300, must-revalidate",
+        "ETag": etag,
       },
     });
   } catch (err) {

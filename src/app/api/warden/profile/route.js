@@ -44,15 +44,24 @@ async function getAuthenticatedWarden(request) {
     };
   }
 
-  const rows = await query(
-    `SELECT id, name, email, role
-     FROM users
-     WHERE id = ? AND role = 'warden'
-     LIMIT 1`,
-    [sessionUserId]
-  );
+  const warden = verification.user
+    ? {
+        id: verification.user.id,
+        name: verification.user.name,
+        email: verification.user.email,
+        role: verification.user.role,
+      }
+    : (
+        await query(
+          `SELECT id, name, email, role
+           FROM users
+           WHERE id = ? AND role = 'warden'
+           LIMIT 1`,
+          [sessionUserId]
+        )
+      )?.[0];
 
-  if (!rows || rows.length === 0) {
+  if (!warden) {
     return {
       error: NextResponse.json(
         { ok: false, message: "Warden account not found." },
@@ -61,7 +70,7 @@ async function getAuthenticatedWarden(request) {
     };
   }
 
-  return { session: parsedSession, warden: rows[0] };
+  return { session: parsedSession, warden };
 }
 
 function validateWardenName(rawName) {
@@ -185,7 +194,7 @@ export async function PUT(request) {
       },
     });
 
-    // Keep server-readable session cookie name synchronized on refresh while preserving secure/HttpOnly/7-day flags
+    // Keep server-readable session cookie name synchronized on refresh while preserving secure/HttpOnly/persistent flags
     response.cookies.set(
       "dmi_session",
       JSON.stringify({
@@ -198,9 +207,7 @@ export async function PUT(request) {
         sameSite: "lax",
         secure: isHttpsRequest(request),
         maxAge: SESSION_MAX_AGE_SECONDS,
-        expires: auth.session?.exp
-          ? new Date(Number(auth.session.exp))
-          : new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000),
+        expires: new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000),
       }
     );
 

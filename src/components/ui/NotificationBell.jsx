@@ -95,7 +95,8 @@ export function NotificationBell({ className = "" }) {
   const studentId = user?.studentId || user?.id || "";
 
   const { data: notifications = [] } = useNotifications(
-    studentId ? { studentId } : {}
+    studentId ? { studentId } : {},
+    { enabled: Boolean(studentId) }
   );
   const markAll = useMarkAllNotificationsRead();
   const markSingle = useMarkNotificationRead();

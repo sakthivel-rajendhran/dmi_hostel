@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "./queryKeys.js";
 import { reportService } from "@/lib/services/reportService.js";
 import { studentService } from "@/lib/services/studentService.js";
@@ -82,7 +82,7 @@ export function useLateReturns(filters = {}, page = 1, pageSize = 15) {
       return res;
     },
     staleTime: 15000,
-    keepPreviousData: true,
+    placeholderData: (prev) => prev,
   });
 }
 
