@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSafeSearchParams } from "@/hooks/useSafeSearchParams.js";
@@ -11,19 +11,13 @@ import {
   MapPin,
   Home,
   Clock,
-  Calendar,
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Send,
-  UploadCloud,
   ShieldAlert,
   ArrowRight,
   ArrowLeft,
-  X,
-  Sparkles,
-  FileText,
-  ChevronDown,
   ChevronUp,
   ChevronRight,
   User,
@@ -40,10 +34,7 @@ import { PASS_STATUSES } from "@/config/status.js";
 import { formatDateTime, formatTime12h } from "@/lib/utils/format.js";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
-import { Input } from "@/components/ui/Input.jsx";
 import { TimeInput12h } from "@/components/ui/TimeInput12h.jsx";
-import { Textarea } from "@/components/ui/Textarea.jsx";
-import { Checkbox } from "@/components/ui/Checkbox.jsx";
 import { Switch } from "@/components/ui/Switch.jsx";
 import { SegmentedControl } from "@/components/ui/SegmentedControl.jsx";
 import { Modal } from "@/components/ui/Modal.jsx";
@@ -72,7 +63,7 @@ export default function StudentApplyPage() {
 
   const { data: profile } = useMyProfile(studentId);
   const { data: completeness } = useProfileCompleteness(studentId);
-  const { data: existingPasses = [] } = useStudentPasses(studentId);
+  const { data: existingPasses = [], refetch: refetchPasses } = useStudentPasses(studentId);
   const { data: lettersRes } = useLetters();
   const applyMutation = useApplyPass();
 
@@ -85,6 +76,9 @@ export default function StudentApplyPage() {
   const [eligibilityWarning, setEligibilityWarning] = useState("");
   const [editingPass, setEditingPass] = useState(null);
   const [isLoadingEditPass, setIsLoadingEditPass] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const submitLockRef = useRef(false);
+  const idempotencyKeyRef = useRef(null);
 
   const approvedLetters = (lettersRes?.data || []).filter(
     (l) => (l.studentId === studentId || l.studentId === user?.studentId) && l.status === "approved"
@@ -279,12 +273,13 @@ export default function StudentApplyPage() {
       toIso = `${data.toDate}T${data.returnTime}:00`;
     }
 
-    // Call passService.checkEligibility
+    // Call passService.checkEligibility using already-loaded passes (avoids redundant /api/outpass/list call)
     const eligibilityRes = await passService.checkEligibility({
       studentId,
       type: passType,
       from: fromIso,
       to: toIso,
+      studentPasses: existingPasses,
     });
 
     if (!eligibilityRes.ok || !eligibilityRes.data.eligible) {
@@ -299,9 +294,10 @@ export default function StudentApplyPage() {
 
   // Execute actual submission after modal confirm
   const handleFinalSubmit = async () => {
-    if (applyMutation.isPending) return;
+    if (submitLockRef.current || applyMutation.isPending) return;
+    submitLockRef.current = true;
+    setSubmitError("");
     const data = watch();
-    setShowConfirmModal(false);
 
     let fromIso = "";
     let toIso = "";
@@ -336,17 +332,28 @@ export default function StudentApplyPage() {
           if (typeof window !== "undefined") {
             sessionStorage.removeItem(DRAFT_STORAGE_KEY);
           }
+          setShowConfirmModal(false);
           toast.success("Outpass application updated and resubmitted successfully!");
           router.push("/student/passes");
           return;
         } else {
-          toast.error(patchJson.message || "Failed to update outpass.");
+          const msg = patchJson.message || "Failed to update outpass.";
+          setSubmitError(msg);
+          toast.error(msg);
           return;
         }
       } catch (err) {
-        toast.error("Could not connect to service to update outpass.");
+        const msg = "Could not connect to service to update outpass.";
+        setSubmitError(msg);
+        toast.error(msg);
         return;
+      } finally {
+        submitLockRef.current = false;
       }
+    }
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = `IDEM-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     }
 
     try {
@@ -374,23 +381,49 @@ export default function StudentApplyPage() {
         emergency: isEmergency,
         attachmentName: null,
         letterId: selectedLetterId || null,
-        idempotencyKey: `IDEM-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+        idempotencyKey: idempotencyKeyRef.current,
       });
 
-      if (res.ok) {
+      if (res?.ok && res?.data) {
+        idempotencyKeyRef.current = null;
         if (typeof window !== "undefined") {
           sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+          window.scrollTo({ top: 0, behavior: "smooth" });
         }
+        setShowConfirmModal(false);
         setCreatedPass(res.data);
-        toast.success("Outpass application submitted successfully!");
+        toast.success("Outpass Request Submitted Successfully");
+      } else {
+        const msg = res?.message || "Unable to submit your outpass right now. Please try again.";
+        setSubmitError(msg);
+        toast.error(msg);
       }
     } catch (err) {
-      toast.error(err.message || "Failed to submit outpass. Please try again.");
+      const msg = err?.message || "Unable to connect to the server. Please check your internet connection.";
+      setSubmitError(msg);
+      toast.error(msg);
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
   // SUCCESS SCREEN STATE
   if (createdPass) {
+    const passTypeLabel = createdPass.type || createdPass.outpass_type || "Outpass";
+    const isHomePass = String(passTypeLabel).toLowerCase().includes("home");
+    const rawStatus = String(createdPass.overall_status || createdPass.status || "pending").toLowerCase();
+    const isApproved = rawStatus === "approved" || rawStatus === "auto_approved";
+    const statusLabel = isApproved
+      ? "Approved"
+      : isHomePass
+      ? "Submitted · Pending Staff & HOD Approval"
+      : "Submitted · Pending Warden Approval";
+    const statusBadgeClass = isApproved
+      ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+      : "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300";
+    const departureDisplay =
+      createdPass.departureTime || createdPass.departure_time || createdPass.fromTime;
+
     return (
       <div className="py-6 px-2 space-y-6 text-center max-w-md mx-auto">
         <div className="relative mx-auto w-20 h-20 rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shadow-inner">
@@ -405,10 +438,14 @@ export default function StudentApplyPage() {
             Submission Received
           </span>
           <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1">
-            Outpass Application Sent
+            Outpass Request Submitted Successfully
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-            Your request is currently routed to your faculty advisor and hostel warden for review.
+            {isApproved
+              ? "Your outpass has been approved and is ready for use."
+              : isHomePass
+              ? "Your Home Outpass is awaiting Staff recommendation and HOD approval."
+              : "Your Local Outpass is awaiting Hostel Warden approval."}
           </p>
         </div>
 
@@ -416,19 +453,19 @@ export default function StudentApplyPage() {
           <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-200 dark:border-slate-800">
             <span className="text-slate-500">Pass Reference:</span>
             <span className="font-mono font-bold text-primary text-sm">
-              {createdPass.passNumber || createdPass.id}
+              {createdPass.passNumber || createdPass.pass_number || createdPass.id}
             </span>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500">Status:</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
-              Pending Approval
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 shrink-0">Status:</span>
+            <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] text-right ${statusBadgeClass}`}>
+              {statusLabel}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Pass Type:</span>
             <span className="font-semibold text-slate-800 dark:text-slate-200">
-              {createdPass.type}
+              {passTypeLabel}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
@@ -440,7 +477,7 @@ export default function StudentApplyPage() {
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Scheduled Departure:</span>
             <span className="font-medium text-slate-800 dark:text-slate-200">
-              {formatDateTime(createdPass.departureTime || createdPass.fromTime, "dd MMM, hh:mm a")}
+              {departureDisplay ? formatDateTime(departureDisplay, "dd MMM, hh:mm a") : "—"}
             </span>
           </div>
         </Card>
@@ -1181,11 +1218,11 @@ export default function StudentApplyPage() {
                   type="submit"
                   variant="primary"
                   size="lg"
-                  disabled={hasOverduePass || isSubmitting}
+                  disabled={hasOverduePass || isSubmitting || applyMutation.isPending}
                   leftIcon={Send}
                   className="w-full font-bold text-xs shadow-md"
                 >
-                  {isSubmitting
+                  {isSubmitting || applyMutation.isPending
                     ? "Submitting..."
                     : urlEditPassId
                     ? "Update & Resubmit Outpass"
@@ -1213,12 +1250,12 @@ export default function StudentApplyPage() {
             type="submit"
             variant="primary"
             size="md"
-            disabled={hasOverduePass || isSubmitting}
+            disabled={hasOverduePass || isSubmitting || applyMutation.isPending}
             leftIcon={Send}
             className="font-bold text-xs px-5 whitespace-nowrap shrink-0 shadow-md"
           >
-            {isSubmitting
-              ? "Saving..."
+            {isSubmitting || applyMutation.isPending
+              ? "Submitting..."
               : urlEditPassId
               ? "Update Pass"
               : "Submit Pass"}
@@ -1229,7 +1266,12 @@ export default function StudentApplyPage() {
       {/* Confirmation Modal */}
       <Modal
         isOpen={showConfirmModal}
-        onClose={() => setShowConfirmModal(false)}
+        onClose={() => {
+          if (!applyMutation.isPending) {
+            setSubmitError("");
+            setShowConfirmModal(false);
+          }
+        }}
         title="Confirm Outpass Application"
       >
         <div className="space-y-4 pt-1">
@@ -1274,11 +1316,22 @@ export default function StudentApplyPage() {
             )}
           </div>
 
+          {submitError && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs text-red-700 dark:text-red-300 font-medium flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2 pt-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setShowConfirmModal(false)}
+              disabled={applyMutation.isPending}
+              onClick={() => {
+                setSubmitError("");
+                setShowConfirmModal(false);
+              }}
               className="w-full text-xs font-semibold"
             >
               Edit Details

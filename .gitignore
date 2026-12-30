@@ -40,3 +40,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# credential
+.DMI_Hostel_credentials
+DMI_HOSTEL_PROJECT_MASTER_CONTEXT.md

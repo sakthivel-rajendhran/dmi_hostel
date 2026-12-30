@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import {
   CheckSquare,
@@ -22,6 +23,7 @@ import { Avatar } from "@/components/ui/Avatar.jsx";
 import { StatusChip } from "@/components/ui/StatusChip.jsx";
 import { ApprovalHistory } from "@/components/common/ApprovalHistory.jsx";
 import { usePasses } from "@/hooks/queries/usePasses.js";
+import { useAuth } from "@/hooks/use-auth.js";
 import { usePolicy } from "@/hooks/usePolicy.js";
 import { passService } from "@/lib/services/passService.js";
 import { letterService } from "@/lib/services/letterService.js";
@@ -32,6 +34,7 @@ import { WORKFLOW_CONFIG } from "@/config/workflow.js";
 
 export default function WardenApprovalsPage() {
   const { data: passes = [], isLoading, refetch } = usePasses({ pageSize: 500 });
+  const { user, role } = useAuth();
   const { policy } = usePolicy();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState("all");
@@ -43,9 +46,45 @@ export default function WardenApprovalsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [passToDelete, setPassToDelete] = useState(null);
   const [isDeletingPass, setIsDeletingPass] = useState(false);
-  const [expandedPassId, setExpandedPassId] = useState(null);
+  const [expandedPassIds, setExpandedPassIds] = useState(() => new Set());
+  const toggleExpandPass = (passId) => {
+    setExpandedPassIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(passId)) next.delete(passId);
+      else next.add(passId);
+      return next;
+    });
+  };
+  const [bulkActionModal, setBulkActionModal] = useState(null); // "approve" | "reject" | null
+  const [bulkRejectReason, setBulkRejectReason] = useState("Application declined after administrative review.");
+  const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+  const currentOwnerKey = `${user?.id || ""}:${role || ""}`;
+  const [selectionState, setSelectionState] = useState(() => ({
+    ownerKey: currentOwnerKey,
+    ids: new Set(),
+  }));
+  const selectAllRef = useRef(null);
 
   const isRejectedLocalFilter = filterType === "rejected_local";
+
+  const pendingPassIdSet = useMemo(
+    () =>
+      new Set(
+        passes
+          .filter((p) => ["pending", "recommended"].includes((p.status || "").toLowerCase()))
+          .map((p) => p.id)
+      ),
+    [passes]
+  );
+
+  const selectedIds = useMemo(() => {
+    if (selectionState.ownerKey !== currentOwnerKey) return new Set();
+    const valid = new Set();
+    for (const id of selectionState.ids) {
+      if (pendingPassIdSet.has(id)) valid.add(id);
+    }
+    return valid;
+  }, [selectionState, currentOwnerKey, pendingPassIdSet]);
 
   // Filter pending queues vs rejected local queue
   const targetList = useMemo(() => {
@@ -123,6 +162,130 @@ export default function WardenApprovalsPage() {
     });
   }, [sortedTargetList, searchTerm, selectedDept, filterType, isRejectedLocalFilter]);
 
+  const displayedPendingIds = useMemo(() => {
+    if (isRejectedLocalFilter) return [];
+    return filtered
+      .filter((p) => ["pending", "recommended"].includes((p.status || "").toLowerCase()))
+      .map((p) => p.id);
+  }, [filtered, isRejectedLocalFilter]);
+
+  const allDisplayedSelected =
+    displayedPendingIds.length > 0 && displayedPendingIds.every((id) => selectedIds.has(id));
+  const someDisplayedSelected = displayedPendingIds.some((id) => selectedIds.has(id));
+  const isSelectAllIndeterminate = someDisplayedSelected && !allDisplayedSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = isSelectAllIndeterminate;
+    }
+  }, [isSelectAllIndeterminate]);
+
+  const handleToggleSelectAll = () => {
+    if (displayedPendingIds.length === 0) return;
+    setSelectionState((prev) => {
+      const base = prev.ownerKey === currentOwnerKey ? prev.ids : new Set();
+      const next = new Set(base);
+      if (allDisplayedSelected) {
+        for (const id of displayedPendingIds) next.delete(id);
+      } else {
+        for (const id of displayedPendingIds) next.add(id);
+      }
+      return { ownerKey: currentOwnerKey, ids: next };
+    });
+  };
+
+  const handleToggleSelectOne = (passId) => {
+    setSelectionState((prev) => {
+      const base = prev.ownerKey === currentOwnerKey ? prev.ids : new Set();
+      const next = new Set(base);
+      if (next.has(passId)) {
+        next.delete(passId);
+      } else {
+        next.add(passId);
+      }
+      return { ownerKey: currentOwnerKey, ids: next };
+    });
+  };
+
+  const handleClearSelection = () => {
+    setSelectionState({ ownerKey: currentOwnerKey, ids: new Set() });
+  };
+
+  const handleOpenBulkModal = (actionType) => {
+    if (selectedIds.size === 0 || isBulkSubmitting) return;
+    if (actionType === "reject") {
+      setBulkRejectReason("Application declined after administrative review.");
+    }
+    setBulkActionModal(actionType);
+  };
+
+  const handleConfirmBulkDecision = async () => {
+    if (!bulkActionModal || selectedIds.size === 0 || isBulkSubmitting) return;
+    if (bulkActionModal === "reject" && !bulkRejectReason.trim()) {
+      toast.error("Please enter a rejection reason before confirming.");
+      return;
+    }
+
+    setIsBulkSubmitting(true);
+    try {
+      const targetIds = Array.from(selectedIds);
+      const res = await fetch("/api/outpass/bulk-decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: bulkActionModal,
+          ids: targetIds,
+          remarks: bulkActionModal === "reject" ? bulkRejectReason.trim() : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (!res.ok || !json.ok) {
+        toast.error(json.message || "Failed to process bulk outpass decision.");
+        return;
+      }
+
+      const processedCount = Number(json.processedCount || 0);
+      const failedCount = Number(json.failedCount || 0);
+      const succeededSet = new Set(Array.isArray(json.succeededIds) ? json.succeededIds : []);
+      const failedList = Array.isArray(json.failed) ? json.failed : [];
+      const verb = bulkActionModal === "approve" ? "approved" : "rejected";
+
+      if (succeededSet.size > 0) {
+        setSelectionState((prev) => {
+          const next = new Set(prev.ids);
+          for (const id of succeededSet) next.delete(id);
+          return { ownerKey: currentOwnerKey, ids: next };
+        });
+      }
+
+      setBulkActionModal(null);
+      refetch();
+
+      if (processedCount > 0 && failedCount === 0) {
+        toast.success(
+          `${processedCount} ${processedCount === 1 ? "outpass" : "outpasses"} ${verb} successfully.`
+        );
+      } else if (processedCount > 0 && failedCount > 0) {
+        const reasons = failedList
+          .slice(0, 3)
+          .map((f) => `#${f.passNumber || f.id}: ${f.message}`)
+          .join("; ");
+        toast.warning(
+          `${processedCount} ${verb}, ${failedCount} failed${reasons ? ` (${reasons})` : ""}`,
+          { duration: 6000 }
+        );
+      } else {
+        const firstReason = failedList[0]?.message || "No selected outpasses were eligible.";
+        toast.error(`Could not process selection (${failedCount} failed): ${firstReason}`);
+      }
+    } catch {
+      toast.error("Could not connect to server to process bulk action.");
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  };
+
   const handleConfirmDeletePass = async () => {
     if (!passToDelete) return;
     setIsDeletingPass(true);
@@ -150,21 +313,32 @@ export default function WardenApprovalsPage() {
   const getWardenEligibility = (pass) => {
     const isHome = (pass?.type || "").toLowerCase().includes("home") || pass?.workflowType === "HOME";
     const status = (pass?.status || "").toLowerCase();
+    const staffSt = (pass?.staffApprovalStatus || pass?.staff_approval_status || "PENDING").toUpperCase();
     const hodSt = (pass?.hodApprovalStatus || pass?.hod_approval_status || "PENDING").toUpperCase();
     const wardenSt = (pass?.wardenApprovalStatus || pass?.warden_approval_status || "PENDING").toUpperCase();
 
-    if (hodSt === "APPROVED") {
-      return { canAct: false, isFallback: false, statusLabel: "Approved by HOD" };
-    }
-    if (hodSt === "REJECTED") {
-      return { canAct: false, isFallback: false, statusLabel: "Rejected by HOD" };
-    }
     if (wardenSt === "APPROVED" || wardenSt === "REJECTED" || !["pending", "recommended"].includes(status)) {
       return { canAct: false, isFallback: false, statusLabel: "Decision Already Recorded" };
     }
+    if (isHome) {
+      if (hodSt === "REJECTED") {
+        return { canAct: false, isFallback: false, statusLabel: "Rejected by HOD" };
+      }
+      if (staffSt !== "APPROVED") {
+        return { canAct: false, isFallback: false, statusLabel: "Awaiting Staff Recommendation" };
+      }
+      if (hodSt !== "APPROVED") {
+        return { canAct: false, isFallback: false, statusLabel: "Awaiting HOD Recommendation" };
+      }
+      return {
+        canAct: true,
+        isFallback: false,
+        statusLabel: "Recommended by HOD · Pending Warden Final Approval",
+      };
+    }
     return {
       canAct: true,
-      isFallback: isHome,
+      isFallback: false,
       statusLabel: "Pending Warden Decision",
     };
   };
@@ -175,7 +349,7 @@ export default function WardenApprovalsPage() {
     if (val === "APPROVED") {
       return roleType === "staff"
         ? { text: "Recommended", cls: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800" }
-        : { text: "Approved", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800" };
+        : { text: "Recommended", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800" };
     }
     if (val === "NOT_RECOMMENDED" || val === "REJECTED") {
       return roleType === "staff"
@@ -193,8 +367,13 @@ export default function WardenApprovalsPage() {
       const res = await passService.approvePass(id, "Dr. John Xavier (Chief Warden)", "Approved for campus exit");
       if (res.ok) {
         toast.success(`Pass #${id} approved successfully!`);
+        setSelectionState((prev) => {
+          if (!prev.ids.has(id)) return prev;
+          const next = new Set(prev.ids);
+          next.delete(id);
+          return { ownerKey: currentOwnerKey, ids: next };
+        });
         setApprovingPass(null);
-        setExpandedPassId(null);
         refetch();
       } else if (res.code === "LETTER_REQUIRED") {
         toast.error(res.message, {
@@ -224,9 +403,15 @@ export default function WardenApprovalsPage() {
         rejectReason || "Application declined"
       );
       if (res.ok) {
-        toast.error(`Pass #${rejectingPass.id} rejected.`);
+        const rejId = rejectingPass.id;
+        toast.error(`Pass #${rejId} rejected.`);
+        setSelectionState((prev) => {
+          if (!prev.ids.has(rejId)) return prev;
+          const next = new Set(prev.ids);
+          next.delete(rejId);
+          return { ownerKey: currentOwnerKey, ids: next };
+        });
         setRejectingPass(null);
-        setExpandedPassId(null);
         refetch();
       } else {
         toast.error(res.message || "Failed to reject pass.");
@@ -245,8 +430,10 @@ export default function WardenApprovalsPage() {
     }
   };
 
+  const hasBulkSelection = !isRejectedLocalFilter && selectedIds.size > 0;
+
   return (
-    <div className="space-y-6">
+    <div className={cn("space-y-6", hasBulkSelection && "pb-32 lg:pb-6")}>
       <PageHeader title="Pending Outpass Clearance Queue" />
 
       {/* Filter and Search Bar */}
@@ -309,6 +496,37 @@ export default function WardenApprovalsPage() {
         </div>
       </div>
 
+      {/* Select All Bar (Pending Outpass Selection) */}
+      {!isRejectedLocalFilter && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-xs">
+          <label
+            className={cn(
+              "inline-flex items-center gap-2.5 select-none",
+              displayedPendingIds.length === 0 ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+            )}
+          >
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allDisplayedSelected}
+              disabled={displayedPendingIds.length === 0}
+              onChange={handleToggleSelectAll}
+              aria-label="Select all displayed pending outpasses"
+              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-primary focus:ring-2 focus:ring-primary/40 accent-primary cursor-pointer disabled:cursor-not-allowed"
+            />
+            <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100">
+              Select All
+            </span>
+          </label>
+          <span
+            aria-live="polite"
+            className="text-xs font-semibold text-slate-600 dark:text-slate-300 font-mono"
+          >
+            {selectedIds.size} selected
+          </span>
+        </div>
+      )}
+
       {/* Main Content: Compact Student Application Cards */}
       {isLoading ? (
         <Card className="p-12 text-center text-xs text-slate-400">Loading applications...</Card>
@@ -329,7 +547,7 @@ export default function WardenApprovalsPage() {
             const eligibility = getWardenEligibility(pass);
             const isFallbackEligible = eligibility.isFallback;
             const isBlockedByWorkflow = !eligibility.canAct;
-            const isExpanded = expandedPassId === pass.id;
+            const isExpanded = expandedPassIds.has(pass.id);
             const staffBadge = formatStageBadge(pass.staffApprovalStatus || pass.staff_approval_status, "staff");
             const hodBadge = formatStageBadge(pass.hodApprovalStatus || pass.hod_approval_status, "hod");
 
@@ -343,18 +561,36 @@ export default function WardenApprovalsPage() {
               >
                 {/* A. Default Compact Card */}
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {!isRejectedLocalFilter && (
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center justify-center p-1.5 -ml-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(pass.id)}
+                          onChange={() => handleToggleSelectOne(pass.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Select outpass for ${pass.studentName || pass.id}`}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-primary focus:ring-2 focus:ring-primary/40 accent-primary cursor-pointer"
+                        />
+                      </label>
+                    )}
                     <Avatar
                       src={pass.photoUrl || pass.studentPhoto || null}
                       name={pass.studentName}
-                      size="md"
-                      className="w-10 h-10 shrink-0"
+                      size="xl"
+                      className="w-16 h-16 lg:w-[72px] lg:h-[72px] shrink-0"
                     />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="font-bold text-sm text-slate-900 dark:text-white tracking-tight truncate">
-                          {pass.studentName}
-                        </h4>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <h4
+                        title={pass.studentName}
+                        className="font-bold text-sm text-slate-900 dark:text-white tracking-tight whitespace-nowrap overflow-hidden text-ellipsis min-w-0 max-w-full"
+                      >
+                        {pass.studentName}
+                      </h4>
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
                           {pass.department || pass.dept} · Year {pass.year || 1}
                         </span>
@@ -378,18 +614,6 @@ export default function WardenApprovalsPage() {
                         <span>• Room {pass.roomNo || pass.room || "—"}</span>
                         <span className="font-mono">• #{pass.passNumber || pass.id}</span>
                       </div>
-
-                      <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>
-                          Applied: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.appliedAt || pass.createdAt, "dd MMM, hh:mm a")}</strong>
-                        </span>
-                        <span>
-                          Out: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.departureTime || pass.fromTime, "dd MMM, hh:mm a")}</strong>
-                        </span>
-                        <span>
-                          Return: <strong className="text-slate-700 dark:text-slate-300">{formatDateTime(pass.expectedReturnTime || pass.toTime, "dd MMM, hh:mm a")}</strong>
-                        </span>
-                      </div>
                     </div>
                   </div>
 
@@ -406,10 +630,13 @@ export default function WardenApprovalsPage() {
                     <button
                       type="button"
                       aria-expanded={isExpanded}
-                      onClick={() => setExpandedPassId(isExpanded ? null : pass.id)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleExpandPass(pass.id);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-2.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      <span>View</span>
+                      <span>{isExpanded ? "Hide" : "View"}</span>
                       {isExpanded ? (
                         <ChevronUp className="w-4 h-4" />
                       ) : (
@@ -419,9 +646,35 @@ export default function WardenApprovalsPage() {
                   </div>
                 </div>
 
-                {/* B. Expanded Card Details (Only shown for selected card) */}
+                {/* B. Expanded Card Details (Only shown when View is clicked) */}
                 {isExpanded && (
                   <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                          Applied Date &amp; Time
+                        </span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {formatDateTime(pass.appliedAt || pass.createdAt, "dd MMM yyyy, hh:mm a")}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                          Exit Date &amp; Time
+                        </span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {formatDateTime(pass.departureTime || pass.fromTime, "dd MMM yyyy, hh:mm a")}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                          Expected Return
+                        </span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {formatDateTime(pass.expectedReturnTime || pass.toTime, "dd MMM yyyy, hh:mm a")}
+                        </span>
+                      </div>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
                       <div className="md:col-span-5 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
                         <div className="flex justify-between gap-2">
@@ -525,7 +778,7 @@ export default function WardenApprovalsPage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => setExpandedPassId(null)}
+                          onClick={() => toggleExpandPass(pass.id)}
                           className="min-h-[36px] text-xs"
                         >
                           Close Details
@@ -576,6 +829,167 @@ export default function WardenApprovalsPage() {
         </div>
       )}
 
+      {/* Desktop Sticky Bottom Bulk Action Bar (inside lg:overflow-y-auto scrollport) */}
+      {hasBulkSelection && (
+        <div
+          role="region"
+          aria-label="Bulk outpass actions"
+          className="hidden lg:flex sticky bottom-4 z-30 mt-4 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-blue-200 dark:border-indigo-800/70 shadow-xl px-4 py-3 items-center justify-between gap-3"
+        >
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            Selected: {selectedIds.size} {selectedIds.size === 1 ? "Outpass" : "Outpasses"}
+          </span>
+
+          <div className="flex items-center gap-2 justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isBulkSubmitting}
+              onClick={handleClearSelection}
+              className="min-h-[36px] text-xs"
+            >
+              Clear Selection
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={isBulkSubmitting}
+              onClick={() => handleOpenBulkModal("reject")}
+              leftIcon={X}
+              className="min-h-[36px] text-xs whitespace-nowrap"
+            >
+              Reject Selected
+            </Button>
+            <Button
+              size="sm"
+              disabled={isBulkSubmitting}
+              onClick={() => handleOpenBulkModal("approve")}
+              leftIcon={Check}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm min-h-[36px] text-xs whitespace-nowrap"
+            >
+              Approve Selected
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile/Tablet Fixed Bottom Bulk Action Bar (portaled so overflow-x-hidden never hides it) */}
+      {hasBulkSelection &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="region"
+            aria-label="Bulk outpass actions"
+            className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-blue-200 dark:border-indigo-800/70 shadow-[0_-8px_24px_rgba(15,23,42,0.12)] px-3.5 pt-2.5 pb-[calc(0.65rem+env(safe-area-inset-bottom,0px))] space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                Selected: {selectedIds.size} {selectedIds.size === 1 ? "Outpass" : "Outpasses"}
+              </span>
+              <button
+                type="button"
+                disabled={isBulkSubmitting}
+                onClick={handleClearSelection}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={isBulkSubmitting}
+                onClick={() => handleOpenBulkModal("reject")}
+                leftIcon={X}
+                className="w-full min-h-[40px] text-xs font-bold"
+              >
+                Reject Selected
+              </Button>
+              <Button
+                size="sm"
+                disabled={isBulkSubmitting}
+                onClick={() => handleOpenBulkModal("approve")}
+                leftIcon={Check}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm min-h-[40px] text-xs font-bold"
+              >
+                Approve Selected
+              </Button>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Bulk Approve / Reject Confirmation Modal */}
+      {bulkActionModal && (
+        <Modal
+          isOpen={Boolean(bulkActionModal)}
+          onClose={() => !isBulkSubmitting && setBulkActionModal(null)}
+          title={
+            bulkActionModal === "approve"
+              ? `Approve ${selectedIds.size} Selected ${selectedIds.size === 1 ? "Outpass" : "Outpasses"}`
+              : `Reject ${selectedIds.size} Selected ${selectedIds.size === 1 ? "Outpass" : "Outpasses"}`
+          }
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {bulkActionModal === "approve"
+                ? `Are you sure you want to approve ${selectedIds.size} selected ${selectedIds.size === 1 ? "outpass" : "outpasses"}?`
+                : `Are you sure you want to reject ${selectedIds.size} selected ${selectedIds.size === 1 ? "outpass" : "outpasses"}?`}
+            </p>
+
+            {bulkActionModal === "reject" && (
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Rejection Reason (applied to all selected passes)
+                </label>
+                <textarea
+                  value={bulkRejectReason}
+                  onChange={(e) => setBulkRejectReason(e.target.value)}
+                  rows={3}
+                  disabled={isBulkSubmitting}
+                  placeholder="Specify the reason for declining the selected outpasses..."
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-red-500 text-slate-800 dark:text-slate-200"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isBulkSubmitting}
+                onClick={() => setBulkActionModal(null)}
+              >
+                Cancel
+              </Button>
+              {bulkActionModal === "approve" ? (
+                <Button
+                  size="sm"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                  disabled={isBulkSubmitting}
+                  onClick={handleConfirmBulkDecision}
+                  leftIcon={Check}
+                >
+                  {isBulkSubmitting ? "Approving..." : "Confirm Approval"}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={isBulkSubmitting}
+                  onClick={handleConfirmBulkDecision}
+                  leftIcon={X}
+                >
+                  {isBulkSubmitting ? "Rejecting..." : "Confirm Rejection"}
+                </Button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Approve Confirmation Modal */}
       {approvingPass && (
         <Modal
@@ -588,7 +1002,7 @@ export default function WardenApprovalsPage() {
           <div className="space-y-4 text-xs">
             <p className="text-sm text-slate-600 dark:text-slate-300">
               {(approvingPass.type || "").toLowerCase().includes("home")
-                ? "Are you sure you want to approve this outpass request using Warden fallback authority?"
+                ? "Confirm approving this Home Outpass (recommended by Staff & HOD) and generating the student's Gate Pass?"
                 : "Confirm approving this Local Outpass and generating the student's Gate Pass?"}
             </p>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">

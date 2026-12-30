@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 import { getPool } from "@/lib/db/mysql.js";
+import {
+  getAuthenticatedWarden,
+  resolveStudentHostel,
+  canWardenManageHostel,
+  formatHostelLabel,
+} from "@/lib/auth/wardenSession.js";
 
 /** POST /api/warden/student-allocations/bulk-reject */
 export async function POST(request) {
   try {
+    const auth = await getAuthenticatedWarden(request);
+    if (auth.error) return auth.error;
+
+    const wardenId = String(auth.warden.id).trim();
     const body = await request.json().catch(() => ({}));
-    const { studentIds = [], wardenId = "WARDEN-001", reason = "" } = body;
+    const { studentIds = [], reason = "" } = body;
 
     if (!Array.isArray(studentIds) || studentIds.length === 0) {
       return NextResponse.json({ ok: false, message: "No student IDs provided." }, { status: 400 });
@@ -20,8 +30,27 @@ export async function POST(request) {
 
     try {
       await conn.beginTransaction();
-      for (const id of studentIds) {
+      for (const rawId of studentIds) {
+        const id = String(rawId || "").trim();
+        if (!id) continue;
         try {
+          const [stuRows] = await conn.execute(
+            `SELECT gender, hostel_type FROM students WHERE id = ? OR student_id = ? LIMIT 1`,
+            [id, id]
+          );
+          if (!stuRows || stuRows.length === 0) {
+            results.failed.push({ id, error: "Student not found." });
+            continue;
+          }
+          const studentHostel = resolveStudentHostel(stuRows[0]);
+          if (!canWardenManageHostel(auth.wardenScope, studentHostel)) {
+            results.failed.push({
+              id,
+              error: `Access denied: ${formatHostelLabel(auth.wardenScope)} Warden cannot reject ${formatHostelLabel(studentHostel)} students.`,
+            });
+            continue;
+          }
+
           await conn.execute(
             "UPDATE users SET account_status = 'REJECTED', status = 'Disabled', disable_reason = ?, updated_at = NOW() WHERE id = ?",
             [reason.trim(), id]

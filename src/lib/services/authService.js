@@ -145,7 +145,7 @@ export function getCurrentSession() {
 }
 
 /**
- * Restores authenticated session from the 7-day HttpOnly cookie via MySQL-backed /api/auth/session.
+ * Restores authenticated session from the persistent HttpOnly cookie via MySQL-backed /api/auth/session.
  */
 export async function restoreSessionFromServer() {
   if (typeof window === "undefined") return null;

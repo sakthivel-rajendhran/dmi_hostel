@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import Link from "next/link";
 import { useSafeSearchParams } from "@/hooks/useSafeSearchParams.js";
 import {
   CheckCircle2,
@@ -134,6 +135,47 @@ export function DepartmentRequests({ role = "staff" }) {
   const [recommendNote, setRecommendNote] = useState("Academic standing verified and cleared.");
   const [declineNote, setDeclineNote] = useState("");
   const [approvalEnabled, setApprovalEnabled] = useState(true);
+  const [staffMembers, setStaffMembers] = useState([]);
+  const [staffMembersLoading, setStaffMembersLoading] = useState(false);
+  const [staffMembersError, setStaffMembersError] = useState("");
+  const [selectedStaffMemberId, setSelectedStaffMemberId] = useState("");
+  const [staffIdentityError, setStaffIdentityError] = useState("");
+
+  const loadStaffMembers = useCallback(async () => {
+    if (isHod) return;
+    setStaffMembersLoading(true);
+    setStaffMembersError("");
+    try {
+      const r = await fetch("/api/staff/members", { credentials: "include", cache: "no-store" });
+      const json = await r.json().catch(() => null);
+      if (!r.ok || !json?.ok || !Array.isArray(json.data)) {
+        setStaffMembersError(json?.message || "Failed to load department staff list.");
+        return;
+      }
+      setStaffMembers(json.data);
+    } catch {
+      setStaffMembersError("Could not load department staff list.");
+    } finally {
+      setStaffMembersLoading(false);
+    }
+  }, [isHod]);
+
+  useEffect(() => {
+    if (isHod) return;
+    const t = setTimeout(() => {
+      void loadStaffMembers();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [isHod, loadStaffMembers]);
+
+  useEffect(() => {
+    if (!isHod && isRecommendModalOpen) {
+      const t = setTimeout(() => {
+        void loadStaffMembers();
+      }, 0);
+      return () => clearTimeout(t);
+    }
+  }, [isHod, isRecommendModalOpen, loadStaffMembers]);
 
   const searchInputRef = useRef(null);
 
@@ -236,17 +278,25 @@ export function DepartmentRequests({ role = "staff" }) {
 
   // Handle Recommend / Endorse & Forward Action
   const handleConfirmRecommend = async () => {
-    if (!modalPass) return;
+    if (!modalPass || recommendMutation.isPending) return;
+    if (!isHod && !selectedStaffMemberId) {
+      setStaffIdentityError("Please select your name from 'Recommended By' before submitting.");
+      toast.error("Please select your name before recommending this pass.");
+      return;
+    }
+    setStaffIdentityError("");
     const passId = modalPass.id;
 
     try {
       await recommendMutation.mutateAsync({
         passId,
         verdict: "recommend",
-        note: recommendNote,
+        note: isHod ? "" : recommendNote,
+        staffMemberId: !isHod ? selectedStaffMemberId : undefined,
       });
 
       setIsRecommendModalOpen(false);
+      setSelectedStaffMemberId("");
       setActionPass(null);
       refetch?.();
       refetchStats?.();
@@ -830,36 +880,104 @@ export function DepartmentRequests({ role = "staff" }) {
       <Modal
         isOpen={isRecommendModalOpen}
         onClose={() => {
+          if (recommendMutation.isPending) return;
           setIsRecommendModalOpen(false);
+          setSelectedStaffMemberId("");
+          setStaffIdentityError("");
           setActionPass(null);
         }}
-        title={`Recommend Outpass for ${modalPass?.studentName}`}
+        title={isHod ? "Confirm Recommendation" : `Recommend Outpass for ${modalPass?.studentName}`}
         description={
           isHod
-            ? "Provide an optional academic endorsement note for the Chief Warden."
-            : "Provide an optional academic standing verification note before forwarding to HOD."
+            ? undefined
+            : "Select your faculty name and provide an optional academic standing verification note before forwarding to HOD."
         }
+        maxWidth={isHod ? "max-w-sm" : "max-w-md"}
       >
         <div className="space-y-4 pt-2 text-xs">
-          <div>
-            <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-              Advisory Recommendation Note (Optional)
-            </label>
-            <Textarea
-              rows={3}
-              value={recommendNote}
-              onChange={(e) => setRecommendNote(e.target.value)}
-              placeholder="e.g. Academic attendance verified, cleared for leave..."
-              className="text-xs"
-            />
-          </div>
+          {isHod ? (
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Are you sure you want to recommend this outpass request to the Warden?
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  Recommended By <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  aria-label="Recommended By"
+                  value={selectedStaffMemberId}
+                  disabled={staffMembersLoading && staffMembers.length === 0}
+                  onChange={(e) => {
+                    setSelectedStaffMemberId(e.target.value);
+                    if (e.target.value) setStaffIdentityError("");
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60"
+                >
+                  <option value="">
+                    {staffMembersLoading && staffMembers.length === 0
+                      ? "Loading staff members..."
+                      : "Select Staff Member"}
+                  </option>
+                  {staffMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.staffName}
+                    </option>
+                  ))}
+                </select>
+                {staffMembersError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 flex items-center justify-between gap-2">
+                    <span>{staffMembersError}</span>
+                    <button
+                      type="button"
+                      onClick={loadStaffMembers}
+                      className="underline font-semibold shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+                {!staffMembersLoading && !staffMembersError && staffMembers.length === 0 && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                    No faculty names found for {deptCode}. Please add staff names in{" "}
+                    <Link href="/staff/profile" className="underline font-bold hover:text-amber-700">
+                      Staff Profile
+                    </Link>{" "}
+                    first.
+                  </p>
+                )}
+                {staffIdentityError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 font-semibold">
+                    {staffIdentityError}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  Advisory Recommendation Note (Optional)
+                </label>
+                <Textarea
+                  rows={3}
+                  value={recommendNote}
+                  onChange={(e) => setRecommendNote(e.target.value)}
+                  placeholder="e.g. Academic attendance verified, cleared for leave..."
+                  className="text-xs"
+                />
+              </div>
+            </>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
+              disabled={recommendMutation.isPending}
               onClick={() => {
                 setIsRecommendModalOpen(false);
+                setSelectedStaffMemberId("");
+                setStaffIdentityError("");
                 setActionPass(null);
               }}
               className="text-xs"
@@ -872,7 +990,7 @@ export function DepartmentRequests({ role = "staff" }) {
               isLoading={recommendMutation.isPending}
               className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
             >
-              Recommend
+              {isHod ? "Confirm Recommendation" : "Recommend"}
             </Button>
           </div>
         </div>
@@ -924,6 +1042,7 @@ export function DepartmentRequests({ role = "staff" }) {
             <Button
               variant="ghost"
               size="sm"
+              disabled={recommendMutation.isPending}
               onClick={() => {
                 setIsDeclineModalOpen(false);
                 setActionPass(null);

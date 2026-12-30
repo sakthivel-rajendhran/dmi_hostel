@@ -73,34 +73,19 @@ export async function getActiveFallbackPolicy(conn = null) {
 
 /**
  * Evaluate Warden approval/rejection eligibility.
- * Warden has independent authority to approve/reject any pending Local or Home Outpass
- * as long as HOD has not already finalized it and no final Warden decision exists.
- * Staff recommendation (PENDING / APPROVED / NOT_RECOMMENDED) is informational only.
+ * - Local Outpass: Warden can approve/reject directly when status is pending/recommended.
+ * - Home Outpass: Strictly requires Staff recommendation (APPROVED) AND HOD recommendation (APPROVED)
+ *   before Warden can grant final approval or rejection.
  */
 export function evaluateWardenFallbackEligibility(pass) {
   const isHome =
     (pass?.type || "").toLowerCase().includes("home") ||
     String(pass?.workflowType || pass?.workflow_type || "").toUpperCase() === "HOME";
   const status = String(pass?.status || "").toLowerCase();
+  const staffSt = String(pass?.staffApprovalStatus || pass?.staff_approval_status || "PENDING").toUpperCase();
   const hodSt = String(pass?.hodApprovalStatus || pass?.hod_approval_status || "PENDING").toUpperCase();
   const wardenSt = String(pass?.wardenApprovalStatus || pass?.warden_approval_status || "PENDING").toUpperCase();
 
-  if (hodSt === "APPROVED") {
-    return {
-      eligible: false,
-      isFallback: false,
-      label: "Approved by HOD",
-      reasonCode: "HOD_FINALIZED",
-    };
-  }
-  if (hodSt === "REJECTED") {
-    return {
-      eligible: false,
-      isFallback: false,
-      label: "Rejected by HOD",
-      reasonCode: "HOD_FINALIZED",
-    };
-  }
   if (wardenSt === "APPROVED" || wardenSt === "REJECTED") {
     return {
       eligible: false,
@@ -118,11 +103,43 @@ export function evaluateWardenFallbackEligibility(pass) {
     };
   }
 
-  // Both Local and Home Passes with no final HOD/Warden decision are eligible
+  if (isHome) {
+    if (hodSt === "REJECTED") {
+      return {
+        eligible: false,
+        isFallback: false,
+        label: "Rejected by HOD",
+        reasonCode: "HOD_REJECTED",
+      };
+    }
+    if (staffSt !== "APPROVED") {
+      return {
+        eligible: false,
+        isFallback: false,
+        label: "Awaiting Staff Recommendation",
+        reasonCode: "STAFF_RECOMMENDATION_REQUIRED",
+      };
+    }
+    if (hodSt !== "APPROVED") {
+      return {
+        eligible: false,
+        isFallback: false,
+        label: "Awaiting HOD Recommendation",
+        reasonCode: "HOD_RECOMMENDATION_REQUIRED",
+      };
+    }
+    return {
+      eligible: true,
+      isFallback: false,
+      label: "Recommended by HOD · Pending Warden Final Approval",
+      reasonCode: null,
+    };
+  }
+
   return {
     eligible: true,
-    isFallback: isHome,
+    isFallback: false,
     label: "Pending Warden Decision",
-    reasonCode: isHome ? "WARDEN_INDEPENDENT_FALLBACK" : "LOCAL_PENDING",
+    reasonCode: "LOCAL_PENDING",
   };
 }

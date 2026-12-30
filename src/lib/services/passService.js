@@ -221,8 +221,6 @@ export async function checkEligibility({ studentId, type = "Local Pass", from, t
  * @param {object} passData
  */
 export async function applyPass(passData) {
-  await simulateLatency(400, 600);
-
   const session = getCurrentSession();
   const callerRole = session?.user?.role || session?.role;
   if (callerRole === ROLES.CORRESPONDENT) {
@@ -261,16 +259,28 @@ export async function applyPass(passData) {
       const res = await fetch("/api/outpass/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(passData),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        return errorResponse(json.code || "APPLY_FAILED", json.message || "Failed to submit outpass application.");
+        const fallbackMsg =
+          res.status === 401
+            ? "Your session has expired. Please log in again."
+            : res.status === 409
+            ? "You have already submitted a Local Outpass today."
+            : res.status === 400
+            ? "Please complete all required fields."
+            : "Unable to submit your outpass right now. Please try again.";
+        return errorResponse(json.code || "APPLY_FAILED", json.message || fallbackMsg);
       }
       return successResponse(json.data);
     } catch (err) {
       console.error("[PassService] Backend applyPass error:", err);
-      return errorResponse("SERVER_ERROR", "Could not connect to outpass service.");
+      return errorResponse(
+        "NETWORK_ERROR",
+        "Unable to connect to the server. Please check your internet connection."
+      );
     }
   }
 
@@ -842,7 +852,7 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
  * @param {'recommend'|'do_not_recommend'} params.verdict
  * @param {string} [params.note]
  */
-export async function recommend({ passId, verdict, note = "" }) {
+export async function recommend({ passId, verdict, note = "", staffMemberId = "" }) {
   await simulateLatency(250, 450);
 
   const session = getCurrentSession();
@@ -872,6 +882,7 @@ export async function recommend({ passId, verdict, note = "" }) {
           role: effectiveRole,
           actorUserId: user.id,
           actorName: user.name,
+          ...(staffMemberId ? { staffMemberId } : {}),
           remarks: note.trim() || (verdict === "recommend" ? (effectiveRole === "hod" ? "Endorsed and forwarded to Chief Warden." : "Academic standing verified and cleared.") : "Declined by Department."),
         }),
       });

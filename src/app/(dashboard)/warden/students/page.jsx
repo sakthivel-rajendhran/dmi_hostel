@@ -5,7 +5,6 @@ import {
   Users,
   Search,
   Filter,
-  Eye,
   Phone,
   Mail,
   MapPin,
@@ -23,7 +22,6 @@ import { PageHeader } from "@/components/ui/PageHeader.jsx";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
-import { Drawer } from "@/components/ui/Drawer.jsx";
 import { Avatar } from "@/components/ui/Avatar.jsx";
 import { useStudents } from "@/hooks/queries/useStudents.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
@@ -42,7 +40,6 @@ export default function WardenStudentsPage() {
   const [selectedFloor, setSelectedFloor] = useState("all");
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [viewingStudent, setViewingStudent] = useState(null);
 
   // Filter students based on search, department, year, floor
   const filteredStudents = useMemo(() => {
@@ -179,7 +176,6 @@ export default function WardenStudentsPage() {
                   <th className="p-4">Department & Year</th>
                   <th className="p-4">Room & Floor</th>
                   <th className="p-4">Parent Phone</th>
-                  <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -230,19 +226,6 @@ export default function WardenStudentsPage() {
                       <td className="p-4 font-mono text-slate-600 dark:text-slate-400">
                         {parentPhone}
                       </td>
-                      <td className="p-4 text-right">
-                        <div className="flex items-center justify-end">
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => setViewingStudent(student)}
-                            leftIcon={Eye}
-                            title="View Profile Details"
-                          >
-                            View
-                          </Button>
-                        </div>
-                      </td>
                     </tr>
                   );
                 })}
@@ -288,113 +271,6 @@ export default function WardenStudentsPage() {
           </div>
         )}
       </Card>
-
-      {/* View Details Drawer */}
-      {viewingStudent && (
-        <Drawer
-          isOpen={Boolean(viewingStudent)}
-          onClose={() => setViewingStudent(null)}
-          title={viewingStudent.name}
-          description={`ID: ${viewingStudent.studentId || viewingStudent.id} • ${viewingStudent.dept || viewingStudent.department}`}
-          size="md"
-        >
-          <div className="space-y-6 text-xs p-1">
-            {/* Header Identity Card */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex items-center gap-4">
-              <Avatar
-                name={viewingStudent.name}
-                src={viewingStudent.photoUrl || viewingStudent.avatar}
-                size="lg"
-              />
-              <div className="space-y-0.5">
-                <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                  {viewingStudent.name}
-                </h4>
-                <p className="font-mono text-primary font-bold">
-                  {viewingStudent.studentId || viewingStudent.id}
-                </p>
-                <p className="text-slate-500">
-                  {viewingStudent.programme || "B.Tech"} • {viewingStudent.dept || viewingStudent.department} • Year {viewingStudent.year}
-                </p>
-              </div>
-            </div>
-
-            {/* Academic & Room Allocation */}
-            <div className="space-y-2">
-              <h5 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px]">
-                Hostel & Academic Details
-              </h5>
-              <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800">
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Register Number</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                    {viewingStudent.regNo || "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Batch</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {viewingStudent.batch || "2023 – 2027"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Room Assigned</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    Room {viewingStudent.roomNumber || viewingStudent.room || "Unallocated"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Floor</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {viewingStudent.floor || "—"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Contact & Parent Info */}
-            <div className="space-y-2">
-              <h5 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px]">
-                Contact & Guardian Information
-              </h5>
-              <div className="space-y-2 p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800">
-                <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-800/50">
-                  <span className="text-slate-500">Student Mobile:</span>
-                  <span className="font-semibold font-mono">{viewingStudent.phone || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-800/50">
-                  <span className="text-slate-500">Student Email:</span>
-                  <span className="font-semibold">{viewingStudent.email || "—"}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-800/50">
-                  <span className="text-slate-500">Guardian / Parent:</span>
-                  <span className="font-semibold">
-                    {viewingStudent.guardianName || viewingStudent.fatherName || "—"}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-800/50">
-                  <span className="text-slate-500">Parent Contact:</span>
-                  <span className="font-semibold font-mono">
-                    {viewingStudent.guardianPhone || viewingStudent.parentPhone || "—"}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1">
-                  <span className="text-slate-500">Home Address:</span>
-                  <span className="font-semibold max-w-[200px] text-right truncate">
-                    {viewingStudent.address || "—"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-4">
-              <Button size="sm" variant="outline" onClick={() => setViewingStudent(null)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        </Drawer>
-      )}
     </div>
   );
 }

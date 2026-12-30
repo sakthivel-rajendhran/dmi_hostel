@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db/mysql.js";
-import { parseSessionCookie } from "@/lib/auth/session.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 import {
   STAFF_APPROVAL_SETTING_KEY,
   getApprovalControlStatus,
@@ -9,13 +8,16 @@ import {
 export const dynamic = "force-dynamic";
 
 async function requireStaffActor(request) {
-  const session = parseSessionCookie(request);
-  if (!session?.id || !session?.role) {
+  const verification = await verifyServerSession(request);
+  if (!verification.ok) {
     return {
-      error: NextResponse.json({ ok: false, message: "Authentication required." }, { status: 401 }),
+      error: NextResponse.json(
+        { ok: false, message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      ),
     };
   }
-  const role = String(session.role).toLowerCase();
+  const role = String(verification.session.role || "").toLowerCase();
   if (role !== "staff") {
     return {
       error: NextResponse.json(
@@ -24,23 +26,7 @@ async function requireStaffActor(request) {
       ),
     };
   }
-  const rows = await query(
-    `SELECT id, name, role, status
-     FROM users
-     WHERE id = ? AND LOWER(role) = 'staff'
-     LIMIT 1`,
-    [String(session.id).trim()]
-  );
-  const actor = rows?.[0];
-  if (!actor || String(actor.status || "").toLowerCase() === "disabled") {
-    return {
-      error: NextResponse.json(
-        { ok: false, message: "Forbidden: Active Staff account not found." },
-        { status: 403 }
-      ),
-    };
-  }
-  return { actor };
+  return { actor: verification.user || verification.session };
 }
 
 export async function GET(request) {

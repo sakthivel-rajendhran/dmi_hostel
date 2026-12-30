@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
-import { verifyServerSession, clearSessionCookies } from "@/lib/auth/session.js";
+import { verifyServerSession, clearSessionCookies, applySessionCookies } from "@/lib/auth/session.js";
 
 export const dynamic = "force-dynamic";
 
@@ -106,15 +106,25 @@ export async function GET(request) {
       mustChangePassword: Boolean(user.must_change_password),
     };
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       ok: true,
       data: {
         user: userData,
         role: user.role,
         mustChangePassword: Boolean(user.must_change_password),
-        expiresAt: session.exp ? new Date(Number(session.exp)).toISOString() : null,
+        expiresAt: null,
       },
     });
+
+    const sig = request.cookies.get("dmi_session_sig")?.value;
+    if (sig) {
+      applySessionCookies(response, request, {
+        payload: session,
+        sig,
+      });
+    }
+
+    return response;
   } catch (err) {
     console.error("[API GET /api/auth/session] Error:", err?.code, err?.message);
     return NextResponse.json(

@@ -134,11 +134,27 @@ export function useRecommendQueue(filters = {}) {
       }
     };
 
-    loadQueue();
+    let inFlight = false;
+    let lastFocusAt = 0;
+
+    const loadQueueSafe = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        await loadQueue();
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    loadQueueSafe();
 
     const handleFocus = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        loadQueue();
+        const now = Date.now();
+        if (now - lastFocusAt < 2000) return;
+        lastFocusAt = now;
+        loadQueueSafe();
       }
     };
 
@@ -148,8 +164,10 @@ export function useRecommendQueue(filters = {}) {
     }
 
     const interval = setInterval(() => {
-      if (isMounted) loadQueue();
-    }, 10000);
+      if (isMounted && (typeof document === "undefined" || document.visibilityState === "visible")) {
+        loadQueueSafe();
+      }
+    }, 15000);
 
     return () => {
       isMounted = false;
@@ -202,8 +220,10 @@ export function useRecommendStats() {
 
     loadStats();
     const interval = setInterval(() => {
-      if (isMounted) loadStats();
-    }, 10000);
+      if (isMounted && (typeof document === "undefined" || document.visibilityState === "visible")) {
+        loadStats();
+      }
+    }, 15000);
     return () => {
       isMounted = false;
       clearInterval(interval);
@@ -218,10 +238,10 @@ export function useRecommendStats() {
  */
 export function useRecommendPass() {
   const [isPending, setIsPending] = useState(false);
-  const mutateAsync = useCallback(async ({ passId, verdict, note }) => {
+  const mutateAsync = useCallback(async ({ passId, verdict, note, staffMemberId }) => {
     setIsPending(true);
     try {
-      const res = await passService.recommend({ passId, verdict, note });
+      const res = await passService.recommend({ passId, verdict, note, staffMemberId });
       if (!res.ok) {
         const err = new Error(res.message || "Failed to submit recommendation");
         err.code = res.code;

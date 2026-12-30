@@ -53,15 +53,21 @@ export async function insertNotificationIdempotent({
  */
 export async function getWardenRecipientsForStudent(studentRow) {
   const hostelType = resolveStudentHostel(studentRow);
-  let rows;
   if (hostelType === "BOYS" || hostelType === "GIRLS") {
-    rows = await query(
-      `SELECT id FROM users WHERE role = 'warden' AND (assigned_hostel = 'ALL' OR assigned_hostel = ?)`,
+    // Prefer dedicated hostel warden(s) so Girls/Boys notifications never overlap
+    const dedicatedRows = await query(
+      `SELECT id FROM users WHERE role = 'warden' AND UPPER(assigned_hostel) = ? AND status != 'Disabled'`,
       [hostelType]
     );
-  } else {
-    rows = await query(`SELECT id FROM users WHERE role = 'warden'`);
+    if (dedicatedRows && dedicatedRows.length > 0) {
+      return dedicatedRows.map((r) => r.id);
+    }
+    const fallbackRows = await query(
+      `SELECT id FROM users WHERE role = 'warden' AND UPPER(assigned_hostel) = 'ALL' AND status != 'Disabled'`
+    );
+    return (fallbackRows || []).map((r) => r.id);
   }
+  const rows = await query(`SELECT id FROM users WHERE role = 'warden' AND status != 'Disabled'`);
   return (rows || []).map((r) => r.id);
 }
 

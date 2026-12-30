@@ -15,11 +15,14 @@ import {
   Edit3,
   X,
   Save,
+  UserPlus,
+  Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader.jsx";
 import { Card } from "@/components/ui/Card.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
+import { Modal } from "@/components/ui/Modal.jsx";
 import { Skeleton } from "@/components/ui/Skeleton.jsx";
 import { PushNotificationCard } from "@/components/student/PushNotificationCard.jsx";
 import { PwaInstallCard } from "@/components/common/PwaInstallCard.jsx";
@@ -92,6 +95,90 @@ export function DepartmentProfile({ role = "staff" }) {
   });
   const [formError, setFormError] = useState("");
   const [formSuccess, setFormSuccess] = useState("");
+
+  // Department Staff Management state (Staff role only)
+  const [staffMembers, setStaffMembers] = useState([]);
+  const [staffMembersLoading, setStaffMembersLoading] = useState(!isHod);
+  const [newStaffName, setNewStaffName] = useState("");
+  const [isAddingStaff, setIsAddingStaff] = useState(false);
+  const [staffToRemove, setStaffToRemove] = useState(null);
+  const [isRemovingStaff, setIsRemovingStaff] = useState(false);
+
+  useEffect(() => {
+    if (isHod) return;
+    let active = true;
+    fetch("/api/staff/members", { credentials: "include", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json?.ok && Array.isArray(json.data)) {
+          setStaffMembers(json.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setStaffMembersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isHod]);
+
+  const handleAddStaffMember = async (e) => {
+    e.preventDefault();
+    const cleaned = newStaffName.trim().replace(/\s+/g, " ");
+    if (!cleaned || cleaned.length < 2) {
+      toast.error("Please enter a valid staff name (at least 2 characters).");
+      return;
+    }
+    setIsAddingStaff(true);
+    try {
+      const res = await fetch("/api/staff/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ staffName: cleaned }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        toast.error(json.message || "Failed to add staff member.");
+        return;
+      }
+      setStaffMembers((prev) => {
+        const exists = prev.some((m) => m.id === json.data.id);
+        const next = exists ? prev : [...prev, json.data];
+        return [...next].sort((a, b) => a.staffName.localeCompare(b.staffName));
+      });
+      setNewStaffName("");
+      toast.success(json.message || "Staff member added successfully.");
+    } catch {
+      toast.error("Could not connect to server.");
+    } finally {
+      setIsAddingStaff(false);
+    }
+  };
+
+  const handleConfirmRemoveStaff = async () => {
+    if (!staffToRemove || isRemovingStaff) return;
+    setIsRemovingStaff(true);
+    try {
+      const res = await fetch(`/api/staff/members/${encodeURIComponent(staffToRemove.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        toast.error(json.message || "Failed to remove staff member.");
+        return;
+      }
+      setStaffMembers((prev) => prev.filter((m) => m.id !== staffToRemove.id));
+      toast.success(json.message || "Staff member removed.");
+      setStaffToRemove(null);
+    } catch {
+      toast.error("Could not connect to server.");
+    } finally {
+      setIsRemovingStaff(false);
+    }
+  };
 
   // Sync form data with currentProfile whenever profile data loads or changes
   useEffect(() => {
@@ -553,6 +640,122 @@ export function DepartmentProfile({ role = "staff" }) {
           </div>
         )}
       </Card>
+
+      {/* Department Staff Management (Staff Portal only) */}
+      {!isHod && (
+        <Card className="p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800 mb-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <span>Department Staff Management</span>
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Add faculty names for <strong>{department}</strong> so staff can identify themselves when recommending outpasses.
+              </p>
+            </div>
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 self-start sm:self-center">
+              Department: {department}
+            </span>
+          </div>
+
+          <form onSubmit={handleAddStaffMember} className="flex flex-col sm:flex-row gap-2.5 mb-5">
+            <div className="flex-1">
+              <Input
+                value={newStaffName}
+                onChange={(e) => setNewStaffName(e.target.value)}
+                placeholder="Enter faculty name (e.g. Dr. Kumar)"
+                disabled={isAddingStaff}
+                aria-label="Staff Name"
+              />
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              isLoading={isAddingStaff}
+              leftIcon={UserPlus}
+              className="bg-teal-600 hover:bg-teal-700 text-white min-h-[38px] px-4 shrink-0"
+            >
+              Add Staff
+            </Button>
+          </form>
+
+          {staffMembersLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full rounded-xl" />
+              <Skeleton className="h-10 w-full rounded-xl" />
+            </div>
+          ) : staffMembers.length === 0 ? (
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
+              No staff names added for {department} yet. Add your faculty names above.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase text-[11px] font-bold border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-4 py-2.5">Staff Name</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {staffMembers.map((member) => (
+                    <tr key={member.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
+                        {member.staffName}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="danger"
+                          leftIcon={Trash2}
+                          onClick={() => setStaffToRemove(member)}
+                        >
+                          Remove
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {staffToRemove && (
+        <Modal
+          isOpen={Boolean(staffToRemove)}
+          onClose={() => !isRemovingStaff && setStaffToRemove(null)}
+          title="Remove Staff Name"
+          maxWidth="max-w-sm"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Remove <strong>{staffToRemove.staffName}</strong> from the <strong>{department}</strong> recommendation dropdown? Historical outpass records will remain preserved.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isRemovingStaff}
+                onClick={() => setStaffToRemove(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                isLoading={isRemovingStaff}
+                onClick={handleConfirmRemoveStaff}
+              >
+                Confirm Remove
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       <PushNotificationCard compact />
       <PwaInstallCard compact />

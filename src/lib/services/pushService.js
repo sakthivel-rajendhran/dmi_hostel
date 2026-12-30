@@ -84,7 +84,17 @@ export async function getCurrentSubscription() {
   }
 }
 
-export async function getStatus() {
+let __inFlightStatusPromise = null;
+let __lastStatusResult = null;
+let __lastStatusAt = 0;
+const STATUS_CACHE_TTL_MS = 5000;
+
+export function invalidateStatusCache() {
+  __lastStatusResult = null;
+  __lastStatusAt = 0;
+}
+
+export async function getStatus({ force = false } = {}) {
   const supported = isSupported();
   const permission = getPermission();
 
@@ -98,32 +108,50 @@ export async function getStatus() {
     });
   }
 
-  try {
-    const localSub = await getCurrentSubscription();
-    const endpointParam = localSub?.endpoint ? `?endpoint=${encodeURIComponent(localSub.endpoint)}` : "";
-    const res = await fetch(`/api/push/subscribe${endpointParam}`, {
-      method: "GET",
-      credentials: "include",
-    });
-
-    if (res.ok) {
-      const json = await res.json();
-      const serverData = json?.data || {};
-      const hasCurrentDevice = Boolean(localSub && serverData.hasCurrentDevice);
-      return successResponse({
-        supported: true,
-        permission,
-        subscribed: Boolean(serverData.subscribed),
-        pushEnabled: serverData.pushEnabled !== false,
-        hasCurrentDevice,
-        hasLocalBrowserSub: Boolean(localSub),
-        deviceCount: Number(serverData.deviceCount || 0),
-        publicKey: json?.publicKey || serverData.publicKey || ENV_VAPID_PUBLIC_KEY,
-      });
-    }
-  } catch {
-    // non-fatal network fallback
+  if (!force && __lastStatusResult && Date.now() - __lastStatusAt < STATUS_CACHE_TTL_MS) {
+    return __lastStatusResult;
   }
+
+  if (!force && __inFlightStatusPromise) {
+    return __inFlightStatusPromise;
+  }
+
+  __inFlightStatusPromise = (async () => {
+    try {
+      const localSub = await getCurrentSubscription();
+      const endpointParam = localSub?.endpoint ? `?endpoint=${encodeURIComponent(localSub.endpoint)}` : "";
+      const res = await fetch(`/api/push/subscribe${endpointParam}`, {
+        method: "GET",
+        credentials: "include",
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const serverData = json?.data || {};
+        const hasCurrentDevice = Boolean(localSub && serverData.hasCurrentDevice);
+        const result = successResponse({
+          supported: true,
+          permission,
+          subscribed: Boolean(serverData.subscribed),
+          hasCurrentDevice,
+          hasLocalBrowserSub: Boolean(localSub),
+          deviceCount: Number(serverData.deviceCount || 0),
+          publicKey: json?.publicKey || serverData.publicKey || ENV_VAPID_PUBLIC_KEY,
+        });
+        __lastStatusResult = result;
+        __lastStatusAt = Date.now();
+        return result;
+      }
+    } catch {
+      // non-fatal network fallback
+    } finally {
+      __inFlightStatusPromise = null;
+    }
+    return null;
+  })();
+
+  const serverRes = await __inFlightStatusPromise;
+  if (serverRes) return serverRes;
 
   const localSub = await getCurrentSubscription();
   const iosNeedsInstall =
@@ -161,7 +189,19 @@ export async function requestPermission() {
   }
 }
 
-export async function subscribe() {
+let __inFlightSubscribePromise = null;
+
+export async function subscribe({ forceRefresh = false } = {}) {
+  if (__inFlightSubscribePromise) {
+    return __inFlightSubscribePromise;
+  }
+  __inFlightSubscribePromise = _subscribeInternal({ forceRefresh }).finally(() => {
+    __inFlightSubscribePromise = null;
+  });
+  return __inFlightSubscribePromise;
+}
+
+async function _subscribeInternal({ forceRefresh = false } = {}) {
   if (!isSecureOrigin()) {
     lastDiagnosticAttempt = {
       status: "FAIL",
@@ -251,7 +291,12 @@ export async function subscribe() {
     const expectedKeyBytes = urlBase64ToUint8Array(publicKey);
     let pushSub = await reg.pushManager.getSubscription();
 
-    // If an existing browser subscription was created with a different VAPID key, rotate it cleanly
+    // Rotate stale browser subscription if explicitly requested or if VAPID key mismatched
+    if (pushSub && forceRefresh) {
+      await pushSub.unsubscribe().catch(() => {});
+      pushSub = null;
+    }
+
     if (pushSub?.options?.applicationServerKey) {
       const currentKeyBytes = new Uint8Array(pushSub.options.applicationServerKey);
       const keysMatch =
@@ -294,6 +339,9 @@ export async function subscribe() {
     });
 
     const json = await res.json();
+    if (res.ok && json.ok) {
+      invalidateStatusCache();
+    }
     if (!res.ok || !json.ok) {
       lastDiagnosticAttempt = {
         status: "FAIL",
@@ -348,7 +396,7 @@ export function isIosInstallationRequired() {
   return !isStandalone;
 }
 
-export async function unsubscribe({ disablePreference = false } = {}) {
+export async function unsubscribe() {
   if (!isSupported()) {
     return errorResponse("UNSUPPORTED", "Push notifications are not supported on this browser.");
   }
@@ -361,7 +409,7 @@ export async function unsubscribe({ disablePreference = false } = {}) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ endpoint, disablePreference: Boolean(disablePreference) }),
+      body: JSON.stringify({ endpoint }),
     }).catch(() => null);
 
     if (localSub) {
@@ -376,7 +424,6 @@ export async function unsubscribe({ disablePreference = false } = {}) {
     return successResponse({
       unsubscribed: true,
       subscribed: false,
-      pushEnabled: !disablePreference,
       hasCurrentDevice: false,
     });
   } catch (err) {

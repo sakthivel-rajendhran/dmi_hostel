@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/gate/movement
- * Step 2 of Option B: Execute Confirmed OUT or IN Movement with Full Database Transactions & Row-Level Locking
+ * Execute confirmed OUT or IN movement immediately with full database transactions & row-level locking.
  */
 export async function POST(request) {
   let conn = null;
@@ -87,36 +87,46 @@ export async function POST(request) {
     const gateId = tokenCheck.gateId || expectedGate;
     const gateName = "Main Campus Gate";
 
-    // 3. Connect to MySQL and Start Transaction
+    // 3. Begin Database Transaction
     const pool = getPool();
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
-    // 4. Anti-duplicate debounce check within transaction
+    // 4. Anti-duplicate scan debounce check
     const [recentScans] = await conn.execute(
-      `SELECT id, action, timestamp 
-       FROM security_logs 
-       WHERE student_id = ? AND pass_id = ? AND action = ? 
+      `SELECT id, action, timestamp
+       FROM security_logs
+       WHERE student_id = ? AND verification_status IN ('VERIFIED', 'LATE_RETURN')
          AND timestamp > DATE_SUB(NOW(), INTERVAL ? SECOND)
        LIMIT 1`,
-      [authStudentId, passId, normalizedAction === "OUT" ? "EXIT" : "ENTRY", debounceSeconds]
+      [authStudentId, debounceSeconds]
     );
 
     if (recentScans && recentScans.length > 0) {
       await conn.rollback();
+      await recordGateScanFailure({
+        studentId: authStudentId,
+        gateId,
+        code: "DUPLICATE_SUBMISSION",
+        message: "Duplicate movement attempt within debounce window.",
+        source,
+      });
       return NextResponse.json(
         {
           ok: false,
           code: "DUPLICATE_SUBMISSION",
-          message: `Movement '${normalizedAction}' was already recorded seconds ago. Please do not submit repeatedly.`,
+          message: `This movement has already been recorded. Please wait ${debounceSeconds} seconds before scanning again.`,
         },
-        { status: 429 }
+        { status: 409 }
       );
     }
 
-    // 5. Row-level Lock (FOR UPDATE) to prevent race conditions & concurrent conflicting movements
+    // 5. Row-level Lock (FOR UPDATE)
     const [passRows] = await conn.execute(
-      `SELECT * FROM outpasses 
+      `SELECT *,
+              TIMESTAMPDIFF(SECOND, NOW(), departure_time) AS seconds_to_exit,
+              TIMESTAMPDIFF(SECOND, NOW(), expected_return_time) AS seconds_to_return
+       FROM outpasses
        WHERE (id = ? OR pass_number = ?)
        FOR UPDATE`,
       [passId, passId]
@@ -133,14 +143,17 @@ export async function POST(request) {
     const pass = passRows[0];
 
     // Verify ownership: pass must belong to the authenticated student
-    if (pass.student_id !== authStudentId) {
-      // Check if student_id references users.id
-      const [userCheck] = await conn.execute(
-        `SELECT id FROM users WHERE id = ? OR email = ? LIMIT 1`,
-        [pass.student_id, sessionUser?.email || ""]
+    if (String(pass.student_id) !== authStudentId) {
+      const [ownerRows] = await conn.execute(
+        `SELECT id, student_id
+         FROM students
+         WHERE (id = ? OR student_id = ?)
+           AND (id = ? OR student_id = ?)
+         LIMIT 1`,
+        [pass.student_id, pass.student_id, authStudentId, authStudentId]
       );
 
-      if (!userCheck || userCheck.length === 0 || userCheck[0].id !== authStudentId) {
+      if (!ownerRows || ownerRows.length === 0) {
         await conn.rollback();
         return NextResponse.json(
           { ok: false, code: "FORBIDDEN", message: "Unauthorized: You can only record gate movement for your own outpass." },
@@ -154,19 +167,95 @@ export async function POST(request) {
     const tokenRef = tokenCheck.nonce || "NONCE_VERIFIED";
 
     // 6. Execute Specific Movement
+    const isHomePass =
+      String(pass.type || pass.outpass_type || "").toLowerCase().includes("home") ||
+      String(pass.workflow_type || "").toUpperCase() === "HOME";
+
     if (normalizedAction === "OUT") {
-      // State check: Must be approved or gate_pass_issued
+      const nowMs = Date.now();
+      const depMs = pass.departure_time ? new Date(pass.departure_time).getTime() : null;
+      const retMs = pass.expected_return_time ? new Date(pass.expected_return_time).getTime() : null;
+      const secToExit = depMs !== null && Number.isFinite(depMs) ? Math.floor((depMs - nowMs) / 1000) : null;
+      const secToReturn = retMs !== null && Number.isFinite(retMs) ? Math.floor((retMs - nowMs) / 1000) : null;
+
+      if (["approved", "gate_pass_issued"].includes(currentStatus) && !pass.actual_exit_time) {
+        if (isHomePass) {
+          // Home Outpass: window is [departure_time, expected_return_time)
+          if (retMs !== null && secToReturn <= 0) {
+            await conn.execute(
+              `UPDATE outpasses SET status = 'expired', overall_status = 'expired', updated_at = NOW() WHERE id = ?`,
+              [pass.id]
+            );
+            await conn.commit();
+            return NextResponse.json(
+              {
+                ok: false,
+                code: "EXPIRED_NOT_USED",
+                message: "Your Home Outpass has expired because exit was not recorded before the expected return time.",
+              },
+              { status: 409 }
+            );
+          }
+          if (depMs !== null && secToExit > 0) {
+            await conn.rollback();
+            return NextResponse.json(
+              {
+                ok: false,
+                code: "EXIT_WINDOW_NOT_OPEN",
+                message: "Exit scanning is not open yet. Please scan at or after your scheduled Exit Time.",
+              },
+              { status: 403 }
+            );
+          }
+        } else {
+          // Local Outpass: valid only on its approved Asia/Kolkata calendar date from departure_time until expected_return_time
+          const istFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+          const isDifferentIstDayPast =
+            depMs !== null &&
+            secToExit < 0 &&
+            istFmt.format(new Date(depMs)) !== istFmt.format(new Date(nowMs));
+
+          if ((retMs !== null && secToReturn <= 0) || isDifferentIstDayPast) {
+            await conn.execute(
+              `UPDATE outpasses SET status = 'expired', overall_status = 'expired', updated_at = NOW() WHERE id = ?`,
+              [pass.id]
+            );
+            await conn.commit();
+            return NextResponse.json(
+              {
+                ok: false,
+                code: "EXPIRED_NOT_USED",
+                message: "Your Local Outpass has expired because exit was not recorded within the approved day and return window.",
+              },
+              { status: 409 }
+            );
+          }
+          if (depMs !== null && secToExit > 0) {
+            await conn.rollback();
+            return NextResponse.json(
+              {
+                ok: false,
+                code: "EXIT_WINDOW_NOT_OPEN",
+                message: "Exit scanning is not open yet. Please scan at or after your scheduled Exit Time.",
+              },
+              { status: 403 }
+            );
+          }
+        }
+      }
+
       if (!["approved", "gate_pass_issued"].includes(currentStatus)) {
         await conn.rollback();
         return NextResponse.json(
           {
             ok: false,
             code: "INVALID_STATE_FOR_EXIT",
-            message: currentStatus === "out" || currentStatus === "overdue"
-              ? "Exit has already been recorded for this pass. You are currently outside campus."
-              : currentStatus === "returned"
-              ? "This pass has already been completed and returned."
-              : `Pass status '${pass.status}' is not eligible for campus exit.`,
+            message:
+              currentStatus === "out" || currentStatus === "overdue"
+                ? "This movement has already been recorded. You are currently outside campus."
+                : currentStatus === "returned"
+                ? "This movement has already been recorded and the pass is closed."
+                : "Your pass is not valid. Please contact your Warden.",
           },
           { status: 409 }
         );
@@ -175,63 +264,62 @@ export async function POST(request) {
       if (pass.actual_exit_time) {
         await conn.rollback();
         return NextResponse.json(
-          { ok: false, code: "ALREADY_EXITED", message: "Campus exit has already been recorded for this outpass." },
+          { ok: false, code: "ALREADY_EXITED", message: "This movement has already been recorded." },
           { status: 409 }
         );
       }
 
-      // Update Outpasses table
       await conn.execute(
-        `UPDATE outpasses 
-         SET status = 'out', overall_status = 'out', actual_exit_time = NOW(), updated_at = NOW() 
+        `UPDATE outpasses
+         SET status = 'out', overall_status = 'out', actual_exit_time = NOW(), updated_at = NOW()
          WHERE id = ?`,
         [pass.id]
       );
 
-      // Record in security_logs
       await conn.execute(
         `INSERT INTO security_logs (
-          id, pass_id, student_id, action, gate_id, timestamp, verified_by, is_manual, 
+          id, pass_id, student_id, action, gate_id, timestamp, verified_by, is_manual,
           is_late, late_minutes, notes, scan_type, verification_status, qr_token_reference, created_at
         ) VALUES (?, ?, ?, 'EXIT', ?, NOW(), ?, 0, 0, 0, 'Campus exit confirmed by student scan', 'EXIT', 'VERIFIED', ?, NOW())`,
         [scanId, pass.id, authStudentId, gateId, source, tokenRef]
       );
 
-      // Maintain single gatepass movement summary record
-      await conn.execute(
-        `INSERT INTO gate_movement_summaries (pass_id, pass_number, student_id, gate_id, gate_station, exit_at, movement_status)
-         VALUES (?, ?, ?, ?, ?, NOW(), 'OUTSIDE CAMPUS')
-         ON DUPLICATE KEY UPDATE
-           exit_at = COALESCE(exit_at, NOW()),
-           movement_status = IF(entry_at IS NOT NULL, 'RETURNED', 'OUTSIDE CAMPUS'),
-           updated_at = NOW()`,
-        [pass.id, pass.pass_number || pass.id, authStudentId, gateId, gateName]
-      ).catch(() => {});
+      await conn
+        .execute(
+          `INSERT INTO gate_movement_summaries (pass_id, pass_number, student_id, gate_id, gate_station, exit_at, movement_status)
+           VALUES (?, ?, ?, ?, ?, NOW(), 'OUTSIDE CAMPUS')
+           ON DUPLICATE KEY UPDATE
+             exit_at = COALESCE(exit_at, NOW()),
+             movement_status = IF(entry_at IS NOT NULL, 'RETURNED', 'OUTSIDE CAMPUS'),
+             updated_at = NOW()`,
+          [pass.id, pass.pass_number || pass.id, authStudentId, gateId, gateName]
+        )
+        .catch(() => {});
 
-      // Add to pass_timeline
       await conn.execute(
         `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
          VALUES (?, 'out', 'Campus Exit Confirmed', 'Security Gate', ?, NOW())`,
         [pass.id, `Exited campus through ${gateName}`]
       );
 
-      // Add Notification
       const notifId = `NOTIF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-      await conn.execute(
-        `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
-         VALUES (?, ?, 'Campus Exit Confirmed', ?, 'gate_exit', 0, ?, NOW())`,
-        [notifId, authStudentId, `Your departure through ${gateName} has been recorded. Please return before curfew.`, pass.id]
-      );
+      await conn
+        .execute(
+          `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
+           VALUES (?, ?, 'Campus Exit Confirmed', ?, 'gate_exit', 0, ?, NOW())`,
+          [notifId, authStudentId, `Your departure through ${gateName} has been recorded. Please return before curfew.`, pass.id]
+        )
+        .catch(() => {});
 
       await conn.commit();
 
-      await sendPushToUser(authStudentId, {
+      sendPushToUser(authStudentId, {
         title: "Campus Exit Confirmed",
         body: `Your departure through ${gateName} has been recorded. Please return before curfew.`,
         type: "gate_exit",
         passId: pass.id,
         url: `/student/passes/${pass.id}`,
-      });
+      }).catch(() => {});
 
       return NextResponse.json({
         ok: true,
@@ -242,23 +330,20 @@ export async function POST(request) {
           status: "out",
           actualExitTime: new Date().toISOString(),
           gate: { id: gateId, name: gateName },
-          message: "Campus exit recorded successfully! Have a safe journey.",
+          message: "EXIT completed successfully.",
         },
       });
-
     } else if (normalizedAction === "IN") {
-      // State check: Must be 'out' or 'overdue'
       if (!["out", "overdue"].includes(currentStatus)) {
         await conn.rollback();
         return NextResponse.json(
           {
             ok: false,
             code: "INVALID_STATE_FOR_RETURN",
-            message: currentStatus === "returned"
-              ? "This pass has already been returned and closed."
-              : currentStatus === "approved" || currentStatus === "gate_pass_issued"
-              ? "You have not exited campus yet. You must record an OUT exit before returning."
-              : `Pass status '${pass.status}' is not eligible for campus return.`,
+            message:
+              currentStatus === "returned"
+                ? "This movement has already been recorded."
+                : "Your pass is not valid for campus return. Please contact your Warden.",
           },
           { status: 409 }
         );
@@ -267,31 +352,30 @@ export async function POST(request) {
       if (pass.actual_return_time) {
         await conn.rollback();
         return NextResponse.json(
-          { ok: false, code: "ALREADY_RETURNED", message: "Campus return has already been recorded for this pass." },
+          { ok: false, code: "ALREADY_RETURNED", message: "This movement has already been recorded." },
           { status: 409 }
         );
       }
 
-      // CRITICAL REQUIREMENT: Return is NEVER blocked by expected return date!
-      // Calculate whether overdue for monitoring purposes only
-      const expReturnTime = pass.expected_return_time ? new Date(pass.expected_return_time).getTime() : 0;
-      const nowMs = Date.now();
-      const isLate = expReturnTime > 0 && nowMs > expReturnTime;
-      const lateMinutes = isLate ? Math.max(1, Math.round((nowMs - expReturnTime) / 60000)) : 0;
+      const retMs = pass.expected_return_time ? new Date(pass.expected_return_time).getTime() : null;
+      const secToReturn =
+        retMs !== null && Number.isFinite(retMs)
+          ? Math.floor((retMs - Date.now()) / 1000)
+          : null;
+      const isLate = secToReturn !== null ? secToReturn < 0 : false;
+      const lateMinutes = isLate ? Math.max(1, Math.round(Math.abs(secToReturn) / 60)) : 0;
 
-      // Update Outpasses table
       await conn.execute(
-        `UPDATE outpasses 
-         SET status = 'returned', overall_status = 'returned', actual_return_time = NOW(), 
-             is_late = ?, late_minutes = ?, updated_at = NOW() 
+        `UPDATE outpasses
+         SET status = 'returned', overall_status = 'returned', actual_return_time = NOW(),
+             is_late = ?, late_minutes = ?, updated_at = NOW()
          WHERE id = ?`,
         [isLate ? 1 : 0, lateMinutes, pass.id]
       );
 
-      // Record in security_logs
       await conn.execute(
         `INSERT INTO security_logs (
-          id, pass_id, student_id, action, gate_id, timestamp, verified_by, is_manual, 
+          id, pass_id, student_id, action, gate_id, timestamp, verified_by, is_manual,
           is_late, late_minutes, notes, scan_type, verification_status, qr_token_reference, created_at
         ) VALUES (?, ?, ?, 'ENTRY', ?, NOW(), ?, 0, ?, ?, ?, 'ENTRY', ?, ?, NOW())`,
         [
@@ -302,56 +386,64 @@ export async function POST(request) {
           source,
           isLate ? 1 : 0,
           lateMinutes,
-          isLate ? `Late return by ${lateMinutes} minutes` : 'Safe return confirmed by student scan',
-          isLate ? 'LATE_RETURN' : 'VERIFIED',
-          tokenRef
+          isLate ? `Late return recorded (${lateMinutes} minutes overdue)` : "Campus return confirmed by student scan",
+          isLate ? "LATE_RETURN" : "VERIFIED",
+          tokenRef,
         ]
       );
 
-      // Maintain single gatepass movement summary record
-      await conn.execute(
-        `INSERT INTO gate_movement_summaries (pass_id, pass_number, student_id, gate_id, gate_station, entry_at, movement_status)
-         VALUES (?, ?, ?, ?, ?, NOW(), 'RETURNED')
-         ON DUPLICATE KEY UPDATE
-           entry_at = NOW(),
-           movement_status = 'RETURNED',
-           updated_at = NOW()`,
-        [pass.id, pass.pass_number || pass.id, authStudentId, gateId, gateName]
-      ).catch(() => {});
+      await conn
+        .execute(
+          `INSERT INTO gate_movement_summaries (pass_id, pass_number, student_id, gate_id, gate_station, entry_at, is_late, late_minutes, movement_status)
+           VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, 'RETURNED')
+           ON DUPLICATE KEY UPDATE
+             entry_at = COALESCE(entry_at, NOW()),
+             is_late = VALUES(is_late),
+             late_minutes = VALUES(late_minutes),
+             movement_status = 'RETURNED',
+             updated_at = NOW()`,
+          [pass.id, pass.pass_number || pass.id, authStudentId, gateId, gateName, isLate ? 1 : 0, lateMinutes]
+        )
+        .catch(() => {});
 
-      // Add to pass_timeline
       await conn.execute(
         `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
-         VALUES (?, 'returned', 'Campus Re-entry Confirmed', 'Security Gate', ?, NOW())`,
-        [pass.id, isLate ? `Late return by ${lateMinutes}m through ${gateName}` : `Safe return through ${gateName}`]
-      );
-
-      // Add Notification
-      const notifId = `NOTIF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-      await conn.execute(
-        `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
-         VALUES (?, ?, 'Campus Return Confirmed', ?, 'gate_entry', 0, ?, NOW())`,
+         VALUES (?, 'returned', ?, 'Security Gate', ?, NOW())`,
         [
-          notifId,
-          authStudentId,
-          isLate
-            ? `Your hostel check-in has been recorded. Note: Return was overdue by ${lateMinutes} minutes.`
-            : `Your safe return through ${gateName} has been recorded. Welcome back!`,
-          pass.id
+          pass.id,
+          isLate ? `Returned Late (${lateMinutes}m)` : "Campus Return Confirmed",
+          `Entered campus through ${gateName}`,
         ]
       );
+
+      const notifId = `NOTIF-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      await conn
+        .execute(
+          `INSERT INTO notifications (id, user_id, title, message, type, is_read, pass_id, created_at)
+           VALUES (?, ?, ?, ?, 'gate_entry', 0, ?, NOW())`,
+          [
+            notifId,
+            authStudentId,
+            isLate ? `Late Return Recorded (${lateMinutes}m)` : "Campus Return Confirmed",
+            isLate
+              ? `Your return through ${gateName} was recorded ${lateMinutes} minutes after your expected return time.`
+              : `Your return through ${gateName} has been recorded. Welcome back!`,
+            pass.id,
+          ]
+        )
+        .catch(() => {});
 
       await conn.commit();
 
-      await sendPushToUser(authStudentId, {
-        title: "Campus Return Confirmed",
+      sendPushToUser(authStudentId, {
+        title: isLate ? `Late Return Recorded (${lateMinutes}m)` : "Campus Return Confirmed",
         body: isLate
-          ? `Your hostel check-in has been recorded. Note: Return was overdue by ${lateMinutes} minutes.`
-          : `Your safe return through ${gateName} has been recorded. Welcome back!`,
+          ? `Your return through ${gateName} was recorded ${lateMinutes}m after expected return time.`
+          : `Your return through ${gateName} has been recorded. Welcome back!`,
         type: "gate_entry",
         passId: pass.id,
         url: `/student/passes/${pass.id}`,
-      });
+      }).catch(() => {});
 
       return NextResponse.json({
         ok: true,
@@ -360,33 +452,26 @@ export async function POST(request) {
           passId: pass.id,
           passNumber: pass.pass_number,
           status: "returned",
-          actualReturnTime: new Date().toISOString(),
           isLate,
           lateMinutes,
+          actualReturnTime: new Date().toISOString(),
           gate: { id: gateId, name: gateName },
-          message: isLate
-            ? `Welcome back! Return recorded (overdue by ${lateMinutes} minutes).`
-            : "Welcome back! Campus re-entry recorded successfully.",
+          message: "ENTRY completed successfully.",
         },
       });
     }
-
-  } catch (err) {
+  } catch (error) {
     if (conn) {
       try {
         await conn.rollback();
       } catch {}
     }
-    console.error("[API gate movement] Error:", err);
+    console.error("POST /api/gate/movement error:", error);
     return NextResponse.json(
-      { ok: false, message: err.message || "Failed to record gate movement." },
+      { ok: false, code: "INTERNAL_ERROR", message: "Database error recording movement." },
       { status: 500 }
     );
   } finally {
-    if (conn) {
-      try {
-        conn.release();
-      } catch {}
-    }
+    if (conn) conn.release();
   }
 }

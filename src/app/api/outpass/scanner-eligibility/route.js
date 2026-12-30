@@ -1,11 +1,33 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 export async function GET(request) {
   try {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
+      return NextResponse.json(
+        { ok: false, code: verification.code || "UNAUTHENTICATED", message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
+      );
+    }
+
+    const session = verification.session;
+    const role = String(session.role || "").toLowerCase();
+    const authStudentId = String(session.studentId || session.id || "").trim();
+
     const { searchParams } = new URL(request.url);
-    const studentId = searchParams.get("studentId") || searchParams.get("student_id");
+    const requestedStudentId = searchParams.get("studentId") || searchParams.get("student_id");
     const passId = searchParams.get("passId") || searchParams.get("pass_id");
+
+    if (role === "student" && requestedStudentId && String(requestedStudentId).trim() !== authStudentId) {
+      return NextResponse.json(
+        { ok: false, code: "FORBIDDEN", message: "Unauthorized: You can only check your own scanner eligibility." },
+        { status: 403 }
+      );
+    }
+
+    const studentId = role === "student" ? authStudentId : String(requestedStudentId || "").trim();
 
     if (!studentId) {
       return NextResponse.json(

@@ -26,6 +26,7 @@ import {
   getApprovalControlStatus,
 } from "@/lib/server/approvalControls.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
+import { ensureDepartmentStaffSchema } from "@/lib/server/departmentStaff.js";
 
 export async function POST(request, context) {
   try {
@@ -166,6 +167,64 @@ export async function POST(request, context) {
         );
       }
 
+      const staffMemberId = String(body?.staffMemberId || body?.staff_member_id || "").trim();
+      if (!staffMemberId) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "STAFF_IDENTITY_REQUIRED",
+            message: "Please select your name from 'Recommended By' before recommending this pass.",
+          },
+          { status: 400 }
+        );
+      }
+
+      await ensureDepartmentStaffSchema();
+      const staffDeptRows = await query(
+        `SELECT sp.department FROM staff_profiles sp WHERE sp.user_id = ? LIMIT 1`,
+        [effectiveUserId]
+      );
+      let resolvedStaffDept = staffDeptRows?.[0]?.department || sessionUser?.department || "";
+      if (!resolvedStaffDept && effectiveUserId.toUpperCase() === "FY_STAFF") {
+        resolvedStaffDept = "FY";
+      } else if (!resolvedStaffDept && effectiveUserId.toUpperCase().endsWith("_STAFF")) {
+        resolvedStaffDept = effectiveUserId.toUpperCase().replace(/_STAFF$/, "");
+      }
+      const normStaffDept =
+        String(resolvedStaffDept).trim().toUpperCase() === "FY"
+          ? "FY"
+          : normalizeDepartment(resolvedStaffDept || "CSE");
+
+      const memberRows = await query(
+        `SELECT id, department, staff_name, is_active
+         FROM department_staff_members
+         WHERE id = ?
+         LIMIT 1`,
+        [staffMemberId]
+      );
+      const selectedMember = memberRows?.[0];
+      if (!selectedMember || Number(selectedMember.is_active) !== 1) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "INVALID_STAFF_IDENTITY",
+            message: "Selected staff member is no longer active. Please refresh and select an active faculty member.",
+          },
+          { status: 400 }
+        );
+      }
+      if (String(selectedMember.department).toUpperCase() !== String(normStaffDept).toUpperCase()) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "FORBIDDEN",
+            message: "Forbidden: Selected staff member does not belong to your department.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const selectedStaffName = selectedMember.staff_name;
       const staffNote = remarks || "Recommended by Staff / Class In-charge";
 
       const staffUpdateResult = await query(
@@ -173,11 +232,13 @@ export async function POST(request, context) {
          SET overall_status = 'PENDING_HOD',
              staff_approval_status = 'APPROVED',
              staff_approved_by = ?,
+             staff_identity_id = ?,
+             staff_name_snapshot = ?,
              staff_approved_at = NOW(),
              staff_remarks = ?,
              updated_at = NOW()
          WHERE id = ? AND status IN ('pending', 'recommended') AND COALESCE(staff_approval_status, 'PENDING') = 'PENDING'`,
-        [effectiveName, staffNote, currentPass.id]
+        [selectedStaffName, selectedMember.id, selectedStaffName, staffNote, currentPass.id]
       );
 
       if (!staffUpdateResult?.affectedRows) {
@@ -190,13 +251,13 @@ export async function POST(request, context) {
       await query(
         `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
          VALUES (?, 'pending', 'Recommended by Staff', ?, ?, NOW())`,
-        [currentPass.id, effectiveName, staffNote]
+        [currentPass.id, selectedStaffName, staffNote]
       );
 
       await recordApprovalHistory({
         outpassId: currentPass.id,
         actorUserId: effectiveUserId,
-        actorName: effectiveName,
+        actorName: selectedStaffName,
         actorRole: "staff",
         action: "RECOMMEND",
         previousStatus: currentPass.overall_status,
@@ -258,7 +319,7 @@ export async function POST(request, context) {
       });
     }
 
-    // 4. HOD ACTION (Final approval decision — works even when Staff is still Pending)
+    // 4. HOD ACTION (Recommends Staff-recommended Home Pass to Warden; NOT final approval)
     if (effectiveRole === "hod") {
       const hodApprovalEnabled = await getApprovalControlStatus(HOD_APPROVAL_SETTING_KEY);
       if (!hodApprovalEnabled) {
@@ -266,7 +327,7 @@ export async function POST(request, context) {
           {
             ok: false,
             code: "HOD_APPROVAL_DISABLED",
-            message: "HOD Approval Status is currently turned OFF. New approval decisions cannot be submitted.",
+            message: "HOD Approval Status is currently turned OFF. New recommendations cannot be submitted.",
           },
           { status: 403 }
         );
@@ -274,7 +335,7 @@ export async function POST(request, context) {
 
       if (!isHome) {
         return NextResponse.json(
-          { ok: false, code: "INVALID_ACTION", message: "HOD approval is only applicable for Home Outpasses." },
+          { ok: false, code: "INVALID_ACTION", message: "HOD recommendation is only applicable for Home Outpasses." },
           { status: 400 }
         );
       }
@@ -299,25 +360,32 @@ export async function POST(request, context) {
         );
       }
 
-      if (currentPass.hod_approval_status === "APPROVED" || currentStatus === "approved") {
+      if (String(currentPass.staff_approval_status || "PENDING").toUpperCase() !== "APPROVED") {
         return NextResponse.json(
-          { ok: false, code: "ALREADY_APPROVED", message: "This pass has already been approved." },
+          {
+            ok: false,
+            code: "STAFF_RECOMMENDATION_REQUIRED",
+            message: "Staff recommendation is required before HOD can recommend this outpass to the Warden.",
+          },
           { status: 409 }
         );
       }
 
-      const qrSignature = crypto.randomBytes(8).toString("hex").toUpperCase();
-      const qrToken = `DMI-PASS-${currentPass.id}-${qrSignature}`;
-      const hodNote = remarks || "Approved by Head of Department (HOD)";
-      let passNumber = null;
+      if (currentPass.hod_approval_status === "APPROVED" || currentStatus === "approved") {
+        return NextResponse.json(
+          { ok: false, code: "ALREADY_RECOMMENDED", message: "This pass has already been recommended by HOD." },
+          { status: 409 }
+        );
+      }
 
-      await ensureOutpassNumberSequenceTable();
+      const hodNote = remarks || "Recommended by HOD & Forwarded to Warden";
+
       const hodConn = await getPool().getConnection();
       try {
         await hodConn.beginTransaction();
 
         const [lockedHodRows] = await hodConn.execute(
-          `SELECT status, hod_approval_status, warden_approval_status, pass_number
+          `SELECT status, staff_approval_status, hod_approval_status, warden_approval_status
            FROM outpasses
            WHERE id = ?
            FOR UPDATE`,
@@ -327,36 +395,31 @@ export async function POST(request, context) {
         if (
           !lockedHod ||
           !["pending", "recommended"].includes((lockedHod.status || "").toLowerCase()) ||
+          (lockedHod.staff_approval_status || "PENDING").toUpperCase() !== "APPROVED" ||
           (lockedHod.hod_approval_status || "PENDING").toUpperCase() !== "PENDING" ||
           ["APPROVED", "REJECTED"].includes((lockedHod.warden_approval_status || "PENDING").toUpperCase())
         ) {
           await hodConn.rollback();
           return NextResponse.json(
-            { ok: false, code: "CONCURRENT_MODIFICATION", message: "Outpass has already been finalized." },
+            { ok: false, code: "CONCURRENT_MODIFICATION", message: "Outpass is not eligible for HOD recommendation." },
             { status: 409 }
           );
         }
 
-        passNumber = /^P\d{4,}$/.test(String(lockedHod.pass_number || ""))
-          ? lockedHod.pass_number
-          : await allocateNextOutpassNumber(hodConn);
-
         const [updateResult] = await hodConn.execute(
           `UPDATE outpasses
-           SET pass_number = ?,
-               status = 'approved',
-               overall_status = 'APPROVED',
+           SET status = 'recommended',
+               overall_status = 'PENDING_WARDEN',
                hod_approval_status = 'APPROVED',
                hod_approved_by = ?,
                hod_approved_at = NOW(),
                hod_remarks = ?,
-               warden_approval_status = 'NOT_REQUIRED',
-               warden_reason = ?,
-               qr_token = ?,
-               qr_generated_at = NOW(),
+               warden_approval_status = 'PENDING',
                updated_at = NOW()
-           WHERE id = ? AND status IN ('pending', 'recommended') AND COALESCE(hod_approval_status, 'PENDING') = 'PENDING'`,
-          [passNumber, effectiveName, hodNote, hodNote, qrToken, currentPass.id]
+           WHERE id = ? AND status IN ('pending', 'recommended')
+             AND COALESCE(staff_approval_status, 'PENDING') = 'APPROVED'
+             AND COALESCE(hod_approval_status, 'PENDING') = 'PENDING'`,
+          [effectiveName, hodNote, currentPass.id]
         );
 
         if (updateResult.affectedRows === 0) {
@@ -369,7 +432,7 @@ export async function POST(request, context) {
 
         await hodConn.execute(
           `INSERT INTO pass_timeline (pass_id, status, label, actor, note, timestamp)
-           VALUES (?, 'approved', 'Approved by HOD & Gate Pass Issued', ?, ?, NOW())`,
+           VALUES (?, 'recommended', 'Recommended by HOD & Forwarded to Warden', ?, ?, NOW())`,
           [currentPass.id, effectiveName, hodNote]
         );
 
@@ -386,31 +449,33 @@ export async function POST(request, context) {
         actorUserId: effectiveUserId,
         actorName: effectiveName,
         actorRole: "hod",
-        action: "HOD_APPROVE",
+        action: "HOD_RECOMMEND",
         previousStatus: currentPass.overall_status,
-        newStatus: "APPROVED",
+        newStatus: "PENDING_WARDEN",
         remarks: hodNote,
       });
 
       // Student notification (idempotent)
       await insertNotificationIdempotent({
         userId: currentPass.student_id,
-        title: "Gate Pass Approved by HOD",
-        message: "Your Home Pass has been approved by your Head of Department. Your digital Gate QR is now ready.",
-        type: "pass_approved",
+        title: "Pass Recommended by HOD",
+        message: "Your Home Pass has been recommended by HOD and forwarded to the Hostel Warden for final approval.",
+        type: "pass_recommended",
         passId: currentPass.id,
-        eventKey: `HOD_APPROVE:${currentPass.id}:STUDENT`,
+        eventKey: `HOD_RECOMMEND:${currentPass.id}:STUDENT`,
       });
 
-      await sendPushToUser(currentPass.student_id, {
-        title: "Gate Pass Approved by HOD",
-        body: "Your Home Pass has been approved by your Head of Department. Your digital Gate QR is now ready.",
-        type: "pass_approved",
-        passId: currentPass.id,
-        url: `/student/passes/${currentPass.id}`,
-      });
+      const hodPushTasks = [
+        sendPushToUser(currentPass.student_id, {
+          title: "Pass Recommended by HOD",
+          body: "Your Home Pass has been recommended by HOD and forwarded to the Hostel Warden for final approval.",
+          type: "pass_recommended",
+          passId: currentPass.id,
+          url: `/student/passes/${currentPass.id}`,
+        }).catch(() => {}),
+      ];
 
-      // Notify appropriate Warden(s) of final HOD decision
+      // Notify appropriate Warden(s) for final approval
       const wardenIds = await getWardenRecipientsForStudent({
         gender: currentPass.student_gender,
         hostel_type: currentPass.student_hostel_type,
@@ -419,19 +484,23 @@ export async function POST(request, context) {
         wardenIds.map((wId) =>
           insertNotificationIdempotent({
             userId: wId,
-            title: `Home Pass Approved by HOD: ${currentPass.student_name}`,
-            message: `Home Pass for ${currentPass.student_name} (${currentPass.department} - Year ${currentPass.year}) was approved by HOD.`,
-            type: "pass_approved",
+            title: `Home Pass Awaiting Warden Approval: ${currentPass.student_name}`,
+            message: `Home Pass for ${currentPass.student_name} (${currentPass.department} - Year ${currentPass.year}) was recommended by HOD and awaits your final approval.`,
+            type: "pass_recommended",
             passId: currentPass.id,
-            eventKey: `HOD_APPROVE:${currentPass.id}:WARDEN`,
+            eventKey: `HOD_RECOMMEND:${currentPass.id}:WARDEN`,
           })
         )
       );
 
+      after(async () => {
+        await Promise.allSettled(hodPushTasks);
+      });
+
       return NextResponse.json({
         ok: true,
-        data: { id: currentPass.id, passNumber, pass_number: passNumber, status: "approved", overall_status: "APPROVED", qrToken },
-        message: "Home Pass approved by HOD and Gate Pass issued successfully.",
+        data: { id: currentPass.id, status: "recommended", overall_status: "PENDING_WARDEN" },
+        message: "Home Pass recommended by HOD and forwarded to Warden for final approval.",
       });
     }
 

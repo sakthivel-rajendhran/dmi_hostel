@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import {
+  getAuthenticatedWarden,
+  resolveStudentHostel,
+  canWardenManageHostel,
+  formatHostelLabel,
+} from "@/lib/auth/wardenSession.js";
 
 /**
  * DELETE /api/warden/student-allocations/[id]
@@ -8,6 +14,9 @@ import { query } from "@/lib/db/mysql.js";
  */
 export async function DELETE(request, context) {
   try {
+    const auth = await getAuthenticatedWarden(request);
+    if (auth.error) return auth.error;
+
     const params = await context.params;
     const studentId = params?.id;
 
@@ -24,7 +33,9 @@ export async function DELETE(request, context) {
          u.id,
          u.email,
          COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') AS account_status,
-         s.allocation_status
+         s.allocation_status,
+         s.gender,
+         s.hostel_type
        FROM users u
        LEFT JOIN students s ON s.id = u.id OR s.student_id = u.id
        WHERE u.id = ? OR s.student_id = ?
@@ -40,6 +51,17 @@ export async function DELETE(request, context) {
     }
 
     const student = rows[0];
+    const studentHostel = resolveStudentHostel(student);
+    if (!canWardenManageHostel(auth.wardenScope, studentHostel)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "FORBIDDEN",
+          message: `Access denied: ${formatHostelLabel(auth.wardenScope)} Warden cannot delete ${formatHostelLabel(studentHostel)} records.`,
+        },
+        { status: 403 }
+      );
+    }
     const accStatus = (student.account_status || "").toUpperCase();
     const allocStatus = (student.allocation_status || "").toLowerCase();
 

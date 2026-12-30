@@ -13,6 +13,7 @@ export const MOVEMENT_STATES = {
   NOT_EXITED: "NOT_EXITED",
   OUTSIDE_CAMPUS: "OUTSIDE_CAMPUS",
   RETURNED: "RETURNED",
+  EXPIRED: "EXPIRED",
   PENDING: "PENDING",
   REJECTED: "REJECTED",
   CANCELLED: "CANCELLED",
@@ -31,8 +32,8 @@ export function getMovementStatus(pass) {
   const hasExit = Boolean(pass.actualExitTime || pass.actual_exit_time);
   const hasReturn = Boolean(pass.actualReturnTime || pass.actual_return_time || pass.actualEntryTime || pass.actual_entry_time);
 
-  // STATE 3: RETURNED
-  if (rawStatus === "returned" || hasReturn) {
+  // STATE 3: RETURNED (or RETURNED_LATE)
+  if (rawStatus === "returned" || rawStatus === "returned_late" || hasReturn) {
     return MOVEMENT_STATES.RETURNED;
   }
 
@@ -41,8 +42,52 @@ export function getMovementStatus(pass) {
     return MOVEMENT_STATES.OUTSIDE_CAMPUS;
   }
 
-  // STATE 1: APPROVED, NOT YET EXITED
+  // EXPIRED UNUSED PASS
+  if (rawStatus === "expired") {
+    return MOVEMENT_STATES.EXPIRED;
+  }
+
+  // STATE 1: APPROVED, NOT YET EXITED (check Home vs Local expiry boundary)
   if (["approved", "gate_pass_issued"].includes(rawStatus)) {
+    const isHome =
+      String(pass.type || pass.outpass_type || "").toLowerCase().includes("home") ||
+      String(pass.workflowType || pass.workflow_type || "").toUpperCase() === "HOME";
+
+    if (isHome) {
+      if (typeof pass.secondsToReturn === "number") {
+        if (pass.secondsToReturn <= 0) return MOVEMENT_STATES.EXPIRED;
+      } else {
+        const retTime = pass.expectedReturnTime || pass.expected_return_time || pass.toTime;
+        if (retTime && new Date(retTime).getTime() <= Date.now()) {
+          return MOVEMENT_STATES.EXPIRED;
+        }
+      }
+      return MOVEMENT_STATES.NOT_EXITED;
+    }
+
+    // Local Outpass: valid only on its approved Asia/Kolkata calendar date until expected_return_time
+    const nowMs = typeof pass.serverNowMs === "number" ? pass.serverNowMs : Date.now();
+    if (typeof pass.secondsToReturn === "number") {
+      if (pass.secondsToReturn <= 0) return MOVEMENT_STATES.EXPIRED;
+    } else {
+      const retTime = pass.expectedReturnTime || pass.expected_return_time || pass.toTime;
+      if (retTime && new Date(retTime).getTime() <= nowMs) {
+        return MOVEMENT_STATES.EXPIRED;
+      }
+    }
+
+    const depMs =
+      typeof pass.secondsToExit === "number"
+        ? nowMs + pass.secondsToExit * 1000
+        : pass.departureTime || pass.departure_time || pass.fromTime
+        ? new Date(pass.departureTime || pass.departure_time || pass.fromTime).getTime()
+        : null;
+    if (depMs !== null && depMs < nowMs) {
+      const istFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+      if (istFmt.format(new Date(depMs)) !== istFmt.format(new Date(nowMs))) {
+        return MOVEMENT_STATES.EXPIRED;
+      }
+    }
     return MOVEMENT_STATES.NOT_EXITED;
   }
 
@@ -54,7 +99,7 @@ export function getMovementStatus(pass) {
     return MOVEMENT_STATES.REJECTED;
   }
 
-  if (["cancelled", "expired"].includes(rawStatus)) {
+  if (rawStatus === "cancelled") {
     return MOVEMENT_STATES.CANCELLED;
   }
 

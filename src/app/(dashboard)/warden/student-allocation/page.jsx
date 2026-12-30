@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo } from "react";
 import { toast } from "sonner";
 import {
-  ClipboardList, Search, Download, CheckSquare, Square, Users,
+  ClipboardList, Search, Download, Users,
   Check, X, AlertCircle, Loader2, ChevronDown, Filter, Eye, Phone, Mail, User, ShieldCheck, Clock, Trash2, UserMinus,
 } from "lucide-react";
 import { PageHeader }  from "@/components/ui/PageHeader.jsx";
@@ -17,8 +17,6 @@ import {
   useStudentAllocations,
   useAcceptStudent,
   useRejectStudent,
-  useBulkAccept,
-  useBulkReject,
 } from "@/hooks/queries/useStudentAllocations.js";
 import { cn } from "@/lib/utils/cn.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
@@ -122,17 +120,11 @@ export default function StudentAllocationPage() {
   const [year, setYear] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  // Selection mode
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selected, setSelected] = useState(new Set());
-
   // Modal states
   const [viewDetailsTarget, setViewDetailsTarget] = useState(null); // row object
   const [acceptTarget, setAcceptTarget] = useState(null); // { id, name }
   const [rejectTarget, setRejectTarget] = useState(null); // { id, name }
   const [rejectReason, setRejectReason] = useState("");
-  const [bulkAction, setBulkAction] = useState(null); // "accept" | "reject"
-  const [bulkReason, setBulkReason] = useState("");
 
   // Data
   const { data: allocationData, isLoading, isError, error, refetch } = useStudentAllocations(
@@ -145,8 +137,6 @@ export default function StudentAllocationPage() {
   // Mutations
   const acceptMut = useAcceptStudent();
   const rejectMut = useRejectStudent();
-  const bulkAcceptMut = useBulkAccept();
-  const bulkRejectMut = useBulkReject();
 
   // Pending rows = eligible for selection / approval
   const isPendingRow = (r) => {
@@ -221,47 +211,6 @@ export default function StudentAllocationPage() {
     }
   };
 
-  const pendingRows = useMemo(() => rows.filter(isPendingRow), [rows]);
-
-  // ─── Selection helpers ──────────────────────────────────────────────────────
-  const handleSelectAll = useCallback(() => {
-    setSelectionMode(true);
-    setSelected(new Set(pendingRows.map((r) => r.id || r.student_id)));
-  }, [pendingRows]);
-
-  const handleDeselectAll = useCallback(() => {
-    setSelected(new Set());
-  }, []);
-
-  const handleExitSelection = useCallback(() => {
-    setSelectionMode(false);
-    setSelected(new Set());
-  }, []);
-
-  const toggleRow = useCallback((id) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
-
-  const allPendingSelected =
-    pendingRows.length > 0 &&
-    pendingRows.every((r) => selected.has(r.id || r.student_id));
-
-  const toggleAllVisible = useCallback(() => {
-    if (allPendingSelected) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(pendingRows.map((r) => r.id || r.student_id)));
-    }
-  }, [allPendingSelected, pendingRows]);
-
   // ─── Accept individual ──────────────────────────────────────────────────────
   const confirmAccept = async () => {
     if (!acceptTarget) return;
@@ -299,44 +248,11 @@ export default function StudentAllocationPage() {
     }
   };
 
-  // ─── Bulk operations ────────────────────────────────────────────────────────
-  const confirmBulk = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    try {
-      if (bulkAction === "accept") {
-        const res = await bulkAcceptMut.mutateAsync({ studentIds: ids, wardenId });
-        toast.success(res.message || `${ids.length} student(s) approved.`);
-        if (res.results?.failed?.length) {
-          toast.error(`${res.results.failed.length} record(s) could not be processed.`);
-        }
-      } else {
-        if (!bulkReason.trim()) {
-          toast.error("Please enter a rejection reason.");
-          return;
-        }
-        const res = await bulkRejectMut.mutateAsync({ studentIds: ids, wardenId, reason: bulkReason.trim() });
-        toast.error(res.message || `${ids.length} student(s) rejected.`);
-      }
-    } catch (e) {
-      toast.error(e.message || "Bulk operation failed.");
-    } finally {
-      setBulkAction(null);
-      setBulkReason("");
-      setSelected(new Set());
-    }
-  };
-
   // ─── Excel export ───────────────────────────────────────────────────────────
   const handleDownload = () => {
-    const exportRows = selected.size > 0
-      ? rows.filter((r) => selected.has(r.id || r.student_id))
-      : rows;
     const dateStr = new Date().getFullYear();
-    downloadExcel(exportRows, `Student_Registration_Report_${dateStr}.xlsx`);
+    downloadExcel(rows, `Student_Registration_Report_${dateStr}.xlsx`);
   };
-
-  const isBulkLoading = bulkAcceptMut.isPending || bulkRejectMut.isPending;
 
   // ─── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -345,42 +261,6 @@ export default function StudentAllocationPage() {
         title="Student Registration Requests"
         actions={
           <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-            {selectionMode && selected.size > 0 && (
-              <>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => { setBulkAction("accept"); }}
-                  iconLeft={Check}
-                  className="flex-1 sm:flex-none justify-center min-h-[38px]"
-                >
-                  Approve ({selected.size})
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => { setBulkAction("reject"); }}
-                  iconLeft={X}
-                  className="flex-1 sm:flex-none justify-center min-h-[38px]"
-                >
-                  Reject ({selected.size})
-                </Button>
-              </>
-            )}
-            {!selectionMode ? (
-              <Button size="sm" variant="secondary" iconLeft={CheckSquare} onClick={handleSelectAll} className="flex-1 sm:flex-none justify-center min-h-[38px]">
-                Select Pending
-              </Button>
-            ) : (
-              <>
-                <Button size="sm" variant="secondary" iconLeft={Square} onClick={handleDeselectAll} className="flex-1 sm:flex-none justify-center min-h-[38px]">
-                  Deselect All
-                </Button>
-                <Button size="sm" variant="ghost" onClick={handleExitSelection} className="flex-1 sm:flex-none justify-center min-h-[38px]">
-                  Exit
-                </Button>
-              </>
-            )}
             <Button size="sm" variant="outline" iconLeft={Download} onClick={handleDownload} className="flex-1 sm:flex-none justify-center min-h-[38px]">
               Export Excel
             </Button>
@@ -405,11 +285,6 @@ export default function StudentAllocationPage() {
               Student Registration Requests
             </h2>
           </div>
-          {selectionMode && (
-            <span className="text-xs text-indigo-600 dark:text-indigo-400 font-bold bg-indigo-50 dark:bg-indigo-950 px-3 py-1 rounded-full border border-indigo-200 dark:border-indigo-800">
-              {selected.size} selected
-            </span>
-          )}
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
@@ -495,16 +370,6 @@ export default function StudentAllocationPage() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase text-[11px] font-bold border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    {selectionMode && (
-                      <th className="p-4 w-10">
-                        <input
-                          type="checkbox"
-                          className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
-                          checked={allPendingSelected}
-                          onChange={toggleAllVisible}
-                        />
-                      </th>
-                    )}
                     <th className="p-4">Student Name</th>
                     <th className="p-4">Student ID / U.ID</th>
                     <th className="p-4">Register Number</th>
@@ -520,30 +385,11 @@ export default function StudentAllocationPage() {
                   {rows.map((row) => {
                     const id = row.id || row.student_id;
                     const isPending = isPendingRow(row);
-                    const isChecked = selected.has(id);
                     return (
                       <tr
                         key={id}
-                        className={cn(
-                          "hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors",
-                          isChecked && "bg-indigo-50/60 dark:bg-indigo-950/20"
-                        )}
+                        className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        {/* Checkbox column – only in selection mode, only for pending */}
-                        {selectionMode && (
-                          <td className="p-4">
-                            {isPending ? (
-                              <input
-                                type="checkbox"
-                                className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
-                                checked={isChecked}
-                                onChange={() => toggleRow(id)}
-                              />
-                            ) : (
-                              <span className="w-4 h-4 block" />
-                            )}
-                          </td>
-                        )}
 
                         <td className="p-4 whitespace-nowrap">
                           <div className="flex items-center gap-2.5">
@@ -675,26 +521,14 @@ export default function StudentAllocationPage() {
               {rows.map((row) => {
                 const id = row.id || row.student_id;
                 const isPending = isPendingRow(row);
-                const isChecked = selected.has(id);
                 return (
                   <div
                     key={`card-${id}`}
-                    className={cn(
-                      "p-3.5 space-y-3 transition-colors",
-                      isChecked && "bg-indigo-50/70 dark:bg-indigo-950/30"
-                    )}
+                    className="p-3.5 space-y-3 transition-colors"
                   >
                     {/* Top Row: Avatar + Name + ID + Status Chip */}
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {selectionMode && isPending && (
-                          <input
-                            type="checkbox"
-                            className="w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0"
-                            checked={isChecked}
-                            onChange={() => toggleRow(id)}
-                          />
-                        )}
                         <Avatar name={row.name} src={row.photo_url} size="sm" />
                         <div className="min-w-0">
                           <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
@@ -1037,59 +871,6 @@ export default function StudentAllocationPage() {
                 <X className="w-4 h-4" />
                 <span>Confirm Reject</span>
               </>
-            )}
-          </button>
-        </div>
-      </Modal>
-
-      {/* ── Bulk Modal ── */}
-      <Modal
-        isOpen={!!bulkAction}
-        onClose={() => { setBulkAction(null); setBulkReason(""); }}
-        title={bulkAction === "accept" ? `Approve ${selected.size} Student(s)` : `Reject ${selected.size} Student(s)`}
-        maxWidth="max-w-sm"
-      >
-        {bulkAction === "reject" && (
-          <>
-            <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">
-              Provide a mandatory rejection reason for all selected students.
-            </p>
-            <textarea
-              value={bulkReason}
-              onChange={(e) => setBulkReason(e.target.value)}
-              placeholder="Enter rejection reason..."
-              rows={3}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-red-500 mb-4 resize-none"
-            />
-          </>
-        )}
-        {bulkAction === "accept" && (
-          <p className="text-sm text-slate-600 dark:text-slate-300 mb-5">
-            Confirm approving <strong className="text-slate-900 dark:text-white">{selected.size}</strong> selected student registration(s)? Their accounts will be activated and login enabled.
-          </p>
-        )}
-        <div className="flex justify-end gap-3">
-          <button
-            onClick={() => { setBulkAction(null); setBulkReason(""); }}
-            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/10 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={confirmBulk}
-            disabled={isBulkLoading || (bulkAction === "reject" && !bulkReason.trim())}
-            className={cn(
-              "px-5 py-2 rounded-xl text-white text-sm font-semibold shadow-md transition-colors disabled:opacity-60 flex items-center gap-1.5",
-              bulkAction === "accept" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"
-            )}
-          >
-            {isBulkLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Processing...</span>
-              </>
-            ) : (
-              <span>Confirm {bulkAction === "accept" ? "Approve" : "Reject"}</span>
             )}
           </button>
         </div>
