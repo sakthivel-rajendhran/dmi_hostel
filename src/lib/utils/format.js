@@ -35,6 +35,49 @@ export function formatDateTime(date, formatStr = "dd MMM yyyy, hh:mm a") {
 }
 
 /**
+ * Formats a timestamp consistently in Asia/Kolkata (IST) regardless of browser timezone.
+ */
+export function formatIstDateTime(date) {
+  if (!date) return "—";
+  try {
+    const d = typeof date === "string" ? new Date(date) : date;
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "—";
+    return new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(d);
+  } catch {
+    return "—";
+  }
+}
+
+/**
+ * Formats overdue elapsed duration strictly from expectedReturnTime and current timestamp.
+ * Examples: "Overdue by 1 min", "Overdue by 59 min", "Overdue by 1 hr", "Overdue by 1 hr 5 min", "Overdue by 2 hrs"
+ */
+export function formatOverdueDuration(expectedReturnTime, nowMs = Date.now()) {
+  if (!expectedReturnTime) return "";
+  const expMs = new Date(expectedReturnTime).getTime();
+  if (!Number.isFinite(expMs) || nowMs <= expMs) return "";
+
+  const totalMinutes = Math.max(1, Math.floor((nowMs - expMs) / 60000));
+  if (totalMinutes < 60) {
+    return `Overdue by ${totalMinutes} min`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const hrUnit = hours === 1 ? "hr" : "hrs";
+  if (mins === 0) {
+    return `Overdue by ${hours} ${hrUnit}`;
+  }
+  return `Overdue by ${hours} ${hrUnit} ${mins} min`;
+}
+
+/**
  * Standard date-only formatter (e.g. "19 Nov 2026")
  * @param {string|Date} date
  * @param {string} [formatStr="dd MMM yyyy"]

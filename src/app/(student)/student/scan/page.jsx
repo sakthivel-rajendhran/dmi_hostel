@@ -49,9 +49,9 @@ const SCANNER_STATUS_MESSAGES = {
   REQUESTING_CAMERA: "Starting camera...",
   SCANNING: "Position the QR code inside the frame.",
   QR_DETECTED: "QR code detected. Stopping camera...",
-  VERIFYING: "Verifying your gate pass...",
-  OUT_SUCCESS: "Campus exit recorded successfully.",
-  IN_SUCCESS: "Campus return recorded successfully.",
+  VERIFYING: "Validating your pass...",
+  OUT_SUCCESS: "EXIT completed successfully.",
+  IN_SUCCESS: "ENTRY completed successfully.",
   ERROR: "Unable to complete scan. Please retry.",
   CAMERA_STOPPED: "Camera is turned off.",
 };
@@ -352,16 +352,30 @@ export default function StudentGateScanPage() {
     handleScanSuccessRef.current = handleScanSuccess;
   });
 
-  // Option B Step 2: Student confirms OUT or IN movement
+  // Option B Step 2: Student confirms OUT or IN movement -> immediate backend commit
   const handleConfirmMovement = async (actionToExecute) => {
     if (!pendingMovement || isSubmittingMovement) return;
+    if (typeof window !== "undefined" && !navigator.onLine) {
+      toast.error("Connection unavailable. Please try again.");
+      setScanResult({
+        status: "DENIED",
+        code: "NETWORK_UNAVAILABLE",
+        message: "Connection unavailable. Please try again.",
+      });
+      setPendingMovement(null);
+      return;
+    }
+
     setIsSubmittingMovement(true);
     setScannerLifecycle("VERIFYING");
     await stopScanner();
 
+    const targetPassForConfirm = pendingMovement.pass;
+    const expectedActionLabel = actionToExecute === "OUT" ? "EXIT" : "ENTRY";
+
     try {
       const res = await gateService.recordMovement({
-        passId: pendingMovement.pass.id,
+        passId: targetPassForConfirm.id,
         action: actionToExecute,
         qrText: pendingMovement.scannedToken || pendingMovement.token,
         studentId,
@@ -370,52 +384,88 @@ export default function StudentGateScanPage() {
       if (res.ok) {
         setScannerLifecycle(res.data.action === "OUT" ? "OUT_SUCCESS" : "IN_SUCCESS");
         setScanResult({
-          status: res.data.action, // 'OUT' or 'IN'
+          status: res.data.action,
           data: {
             ...res.data,
             action: res.data.action === "OUT" ? "EXIT" : "ENTRY",
             pass: {
-              ...pendingMovement.pass,
+              ...targetPassForConfirm,
               status: res.data.status,
-              passNumber: res.data.passNumber || pendingMovement.pass.passNumber,
+              passNumber: res.data.passNumber || targetPassForConfirm.passNumber,
             },
             gate: res.data.gate,
-            returnDeadline: pendingMovement.pass.expectedReturnTime
-              ? new Date(pendingMovement.pass.expectedReturnTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            returnDeadline: targetPassForConfirm.expectedReturnTime
+              ? new Date(targetPassForConfirm.expectedReturnTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
               : "Curfew Time",
           },
         });
         setPendingMovement(null);
 
-        // Refresh all data
         refetchActive();
         refetchPasses();
         fetchEligibility();
 
         if (res.data.action === "OUT") {
-          toast.success("Campus exit recorded successfully! Have a safe journey.");
+          toast.success("EXIT completed successfully.");
         } else if (res.data.isLate) {
-          toast.warning(`Late return recorded (${res.data.lateMinutes} min overdue). Welcome back!`);
+          toast.warning(`ENTRY completed successfully (${res.data.lateMinutes}m late).`);
         } else {
-          toast.success("Campus return recorded successfully! Welcome back.");
+          toast.success("ENTRY completed successfully.");
         }
       } else {
         setScannerLifecycle("ERROR");
-        toast.error(res.message || "Failed to record movement.");
+        toast.error(res.message || "Your pass is not valid. Please contact your Warden.");
         setScanResult({
           status: "DENIED",
           code: res.code || "MOVEMENT_ERROR",
-          message: res.message || "Failed to record gate movement.",
+          message: res.message || "Your pass is not valid. Please contact your Warden.",
         });
         setPendingMovement(null);
       }
-    } catch (err) {
+    } catch {
+      // Recovery: if response was lost after commit, check /api/gate/history for this pass
+      try {
+        const histRes = await fetch(
+          `/api/gate/history?passId=${encodeURIComponent(targetPassForConfirm.id)}&limit=1`,
+          { cache: "no-store" }
+        );
+        const histJson = await histRes.json();
+        const latest = histJson?.data?.[0];
+        if (histRes.ok && histJson?.ok && latest && String(latest.action).toUpperCase() === expectedActionLabel) {
+          const act = actionToExecute;
+          setScannerLifecycle(act === "OUT" ? "OUT_SUCCESS" : "IN_SUCCESS");
+          setScanResult({
+            status: act,
+            data: {
+              action: expectedActionLabel,
+              pass: {
+                ...targetPassForConfirm,
+                status: act === "OUT" ? "out" : "returned",
+                passNumber: latest.pass_number || targetPassForConfirm.passNumber,
+              },
+              gate: { id: latest.gate_id || "MAIN", name: "Main Campus Gate" },
+              returnDeadline: targetPassForConfirm.expectedReturnTime
+                ? new Date(targetPassForConfirm.expectedReturnTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : "Curfew Time",
+            },
+          });
+          setPendingMovement(null);
+          refetchActive();
+          refetchPasses();
+          fetchEligibility();
+          toast.success(`${expectedActionLabel} completed successfully.`);
+          return;
+        }
+      } catch {
+        // Ignore recovery failure and fall through to connection error
+      }
+
       setScannerLifecycle("ERROR");
-      toast.error(err.message || "Network error while submitting movement.");
+      toast.error("Connection unavailable. Please try again.");
       setScanResult({
         status: "DENIED",
-        code: "NETWORK_ERROR",
-        message: "Failed to record movement due to connection error.",
+        code: "NETWORK_UNAVAILABLE",
+        message: "Connection unavailable. Please try again.",
       });
       setPendingMovement(null);
     } finally {
@@ -960,9 +1010,11 @@ export default function StudentGateScanPage() {
                     ? "No Active Outpass"
                     : scanResult.code === "TOKEN_EXPIRED"
                     ? "Gate QR Expired"
-                    : scanResult.code === "DUPLICATE_SUBMISSION"
-                    ? "Submission Too Recent"
-                    : "Verification Rejected"}
+                    : scanResult.code === "NETWORK_UNAVAILABLE"
+                    ? "Connection Unavailable"
+                    : scanResult.code === "DUPLICATE_SUBMISSION" || scanResult.code === "ALREADY_EXITED" || scanResult.code === "ALREADY_RETURNED"
+                    ? "Movement Already Recorded"
+                    : "Pass Not Valid"}
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-sm mx-auto">
                   {scanResult.message}

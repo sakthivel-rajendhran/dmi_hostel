@@ -41,11 +41,16 @@ export async function GET(request) {
     const params = [];
 
     if (sessionRole === "warden") {
-      const wRows = await query(
-        `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
-        [String(session.id).trim()]
-      );
-      const scope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+      const rawHostel =
+        verification.user?.assigned_hostel !== undefined
+          ? verification.user.assigned_hostel
+          : (
+              await query(
+                `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+                [String(session.id).trim()]
+              )
+            )?.[0]?.assigned_hostel;
+      const scope = normalizeHostelScope(rawHostel);
       if (scope === "BOYS") {
         whereClauses.push(
           "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
@@ -140,12 +145,12 @@ export async function GET(request) {
         u.status AS user_status,
         u.account_status
       FROM students s
-      JOIN users u ON (u.id = s.id OR u.id = s.student_id)
+      JOIN users u ON u.id = s.id
       LEFT JOIN (
         SELECT student_id, MAX(updated_at) AS photo_updated_at
         FROM student_photos
         GROUP BY student_id
-      ) sp ON (sp.student_id = s.student_id OR sp.student_id = s.id)
+      ) sp ON sp.student_id = s.id
       ${whereSQL}
       ORDER BY s.name ASC
       ${usePagination ? `LIMIT ${Number(safeLimit)} OFFSET ${Number(safeOffset)}` : ""}

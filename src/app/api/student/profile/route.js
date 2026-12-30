@@ -87,7 +87,8 @@ export async function GET(request) {
     }
 
     const cleanId = String(studentId).trim();
-    const rows = await query(
+    // Fast-path primary-key lookup avoids OR index-merge penalty
+    let rows = await query(
       `SELECT
         s.*,
         u.email,
@@ -97,11 +98,29 @@ export async function GET(request) {
         u.status as user_status,
         COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') as user_account_status
       FROM students s
-      LEFT JOIN users u ON u.id = s.id OR u.id = s.student_id
-      WHERE s.id = ? OR s.student_id = ? OR s.reg_no = ?
+      LEFT JOIN users u ON u.id = s.id
+      WHERE s.id = ?
       LIMIT 1`,
-      [cleanId, cleanId, cleanId]
+      [cleanId]
     );
+
+    if (!rows || rows.length === 0) {
+      rows = await query(
+        `SELECT
+          s.*,
+          u.email,
+          u.phone as user_phone,
+          u.avatar_url,
+          u.role,
+          u.status as user_status,
+          COALESCE(u.account_status, s.account_status, 'PENDING_WARDEN') as user_account_status
+        FROM students s
+        LEFT JOIN users u ON u.id = s.id OR u.id = s.student_id
+        WHERE s.student_id = ? OR s.reg_no = ?
+        LIMIT 1`,
+        [cleanId, cleanId]
+      );
+    }
 
     if (!rows || rows.length === 0) {
       return NextResponse.json({ ok: false, code: "NOT_FOUND", message: "Student record not found in MySQL" }, { status: 404 });

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 
 /**
  * Normalize hostel assignment string into 'BOYS' | 'GIRLS' | 'ALL'.
@@ -66,28 +67,17 @@ export function canWardenManageHostel(wardenScope, studentHostel) {
  * @returns {Promise<{ warden?: object, session?: object, wardenScope?: 'BOYS'|'GIRLS'|'ALL', error?: NextResponse }>}
  */
 export async function getAuthenticatedWarden(request) {
-  const rawCookie = request.cookies.get("dmi_session")?.value;
-  if (!rawCookie) {
+  const verification = await verifyServerSession(request);
+  if (!verification.ok) {
     return {
       error: NextResponse.json(
-        { ok: false, message: "Authentication required. Please sign in as Warden." },
-        { status: 401 }
+        { ok: false, code: verification.code, message: verification.message || "Authentication required. Please sign in as Warden." },
+        { status: verification.status || 401 }
       ),
     };
   }
 
-  let parsed = null;
-  try {
-    parsed = JSON.parse(rawCookie);
-  } catch {
-    return {
-      error: NextResponse.json(
-        { ok: false, message: "Invalid session. Please sign in again." },
-        { status: 401 }
-      ),
-    };
-  }
-
+  const parsed = verification.session;
   const userId = parsed?.id ? String(parsed.id).trim() : "";
   if (!userId) {
     return {
@@ -107,15 +97,25 @@ export async function getAuthenticatedWarden(request) {
     };
   }
 
-  const rows = await query(
-    `SELECT id, name, email, role, assigned_hostel
-     FROM users
-     WHERE id = ? AND role = 'warden'
-     LIMIT 1`,
-    [userId]
-  );
+  const warden = verification.user
+    ? {
+        id: verification.user.id,
+        name: verification.user.name,
+        email: verification.user.email,
+        role: verification.user.role,
+        assigned_hostel: verification.user.assigned_hostel,
+      }
+    : (
+        await query(
+          `SELECT id, name, email, role, assigned_hostel
+           FROM users
+           WHERE id = ? AND role = 'warden'
+           LIMIT 1`,
+          [userId]
+        )
+      )?.[0];
 
-  if (!rows || rows.length === 0) {
+  if (!warden) {
     return {
       error: NextResponse.json(
         { ok: false, message: "Warden account not found." },
@@ -124,7 +124,6 @@ export async function getAuthenticatedWarden(request) {
     };
   }
 
-  const warden = rows[0];
   const wardenScope = normalizeHostelScope(warden.assigned_hostel);
   return { warden, session: parsed, wardenScope };
 }

@@ -4,11 +4,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "./queryKeys.js";
 import { notificationService } from "@/lib/services/notificationService.js";
 
-export function useNotifications(filters = {}) {
+export function useNotifications(filters = {}, options = {}) {
   return useQuery({
     queryKey: queryKeys.notifications.list(filters),
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
+    enabled: options.enabled !== undefined ? options.enabled : true,
     queryFn: async () => {
       const res = await notificationService.listNotifications(filters);
       if (!res.ok) throw new Error(res.message);

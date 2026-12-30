@@ -45,6 +45,21 @@ const NIGHT_STARS = [
   { top: "24%", left: "65%", size: 2.5, delay: "2.9s", duration: "3.8s", glow: true },
 ];
 
+function formatIstClock12Hour(date = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    })
+      .format(date)
+      .toUpperCase();
+  } catch {
+    return "";
+  }
+}
+
 export function GreetingCard({
   role,
   user,
@@ -61,6 +76,7 @@ export function GreetingCard({
   const [timeData, setTimeData] = useState(() =>
     getTimePeriodData(new Date(), overridePeriod)
   );
+  const [istClock, setIstClock] = useState("");
   const [bgError, setBgError] = useState(false);
 
   // Dynamic local clock tracker: evaluates every 15 seconds & rechecks on tab focus
@@ -74,6 +90,7 @@ export function GreetingCard({
           params.get("greetingPeriod") ||
           params.get("mockTime");
       }
+      setIstClock(formatIstClock12Hour(new Date()));
       setTimeData((prev) => {
         const next = getTimePeriodData(new Date(), urlOverride);
         if (
@@ -356,22 +373,34 @@ export function GreetingCard({
 
       {/* ── 5. Foreground Content Area ── */}
       <div className="relative z-10 flex flex-col justify-between h-full gap-2.5 sm:gap-3.5">
-        {/* Top: Dynamic Greeting & User Name */}
+        {/* Top: Dynamic Greeting, Live Student Clock & User Name */}
         <div className="min-w-0 pr-2">
-          {/* Main Greeting Typography with Session-Specific Text Glow */}
-          <h1
-            data-testid="greeting-heading"
-            className="font-greeting-display text-2xl sm:text-3xl md:text-4xl lg:text-[42px] font-black uppercase text-white tracking-wider leading-none"
-          >
-            <span
-              className={cn(
-                timeData?.glowClass || "greeting-glow-morning",
-                "tracking-wider transition-all duration-500"
-              )}
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            {/* Main Greeting Typography with Session-Specific Text Glow */}
+            <h1
+              data-testid="greeting-heading"
+              className="font-greeting-display text-2xl sm:text-3xl md:text-4xl lg:text-[42px] font-black uppercase text-white tracking-wider leading-none"
             >
-              {timeData?.greeting || "GOOD MORNING"}
-            </span>
-          </h1>
+              <span
+                className={cn(
+                  timeData?.glowClass || "greeting-glow-morning",
+                  "tracking-wider transition-all duration-500"
+                )}
+              >
+                {timeData?.greeting || "GOOD MORNING"}
+              </span>
+            </h1>
+
+            {resolvedRole === "student" && istClock && (
+              <div
+                data-testid="student-greeting-clock"
+                aria-label={`Current time ${istClock}`}
+                className="inline-flex items-center px-3 py-1 rounded-full bg-[#030d2a]/75 border border-white/25 backdrop-blur-md text-xs sm:text-sm font-mono font-bold tracking-wider text-white shadow-sm shrink-0"
+              >
+                {istClock}
+              </div>
+            )}
+          </div>
 
           {/* User Name Typography (Futuristic, Geometric, Wide Tracking, STATIC) */}
           <div className="mt-2 sm:mt-2.5 flex items-center flex-wrap gap-2 sm:gap-3">

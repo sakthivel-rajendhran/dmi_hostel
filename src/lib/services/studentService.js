@@ -3,7 +3,7 @@
  * Manages student resident records, directory listing, room allocation, registration, and profile completeness.
  */
 
-import { MOCK_STUDENTS, MOCK_USERS, MOCK_PASSES, MOCK_ROOMS, STORAGE_KEYS, getPersistentMock, setPersistentMock } from "@/lib/mock/index.js";
+import { MOCK_STUDENTS, MOCK_USERS, MOCK_ROOMS, STORAGE_KEYS, getPersistentMock } from "@/lib/mock/index.js";
 import { simulateLatency, successResponse, errorResponse, paginate } from "./base.js";
 import { generateStudentId } from "@/lib/utils/student-id.js";
 import { WORKFLOW_CONFIG } from "@/config/workflow.js";
@@ -11,7 +11,7 @@ import { PASS_STATUSES } from "@/config/status.js";
 import { ROLES } from "@/config/roles.js";
 import { getCurrentSession } from "./authService.js";
 import { getPolicy } from "@/lib/services/settingsService.js";
-import { computeBatch, validateRoomMatchesFloor, getRegisterSchema, getFloorForRoom } from "@/lib/validators.js";
+import { getRegisterSchema, getFloorForRoom } from "@/lib/validators.js";
 import { notificationService } from "./notificationService.js";
 import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 
@@ -65,20 +65,34 @@ export async function listStudents({ page = 1, pageSize = 10, search = "", depar
   });
 }
 
+const inFlightProfileRequests = new Map();
+
 /**
  * Retrieve student by ID or Student Number
  * @param {string} studentId
  */
 export async function getStudentById(studentId) {
-  // 1. Query MySQL profile API
+  // 1. Query MySQL profile API with in-flight deduplication
   if (typeof window !== "undefined" && studentId) {
+    const key = String(studentId).trim();
     try {
-      const res = await fetch(`/api/student/profile?studentId=${encodeURIComponent(studentId)}`);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.ok && json.data) {
-          return successResponse(json.data);
-        }
+      let pending = inFlightProfileRequests.get(key);
+      if (!pending) {
+        pending = fetch(`/api/student/profile?studentId=${encodeURIComponent(key)}`, {
+          credentials: "include",
+        })
+          .then(async (res) => {
+            if (!res.ok) return null;
+            return res.json();
+          })
+          .finally(() => {
+            inFlightProfileRequests.delete(key);
+          });
+        inFlightProfileRequests.set(key, pending);
+      }
+      const json = await pending;
+      if (json?.ok && json?.data) {
+        return successResponse(json.data);
       }
     } catch (e) {
       console.warn("Could not fetch student from MySQL API:", e);
@@ -180,7 +194,6 @@ export async function checkRoomAvailability({ floor, roomNo } = {}) {
  * @param {string} studentId
  */
 export async function getProfileCompleteness(studentId) {
-  await simulateLatency(50, 100);
   const res = await getStudentById(studentId);
   if (!res.ok) {
     return successResponse({

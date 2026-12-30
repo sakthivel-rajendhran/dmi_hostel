@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query } from "@/lib/db/mysql.js";
 import { getMovementStatus } from "@/lib/utils/movementStatus.js";
 import { normalizeDepartment } from "@/lib/services/reviewerAssignmentService.js";
@@ -6,6 +6,7 @@ import { resolveParentContact } from "@/lib/utils/contactResolution.js";
 import { normalizeHostelScope } from "@/lib/auth/wardenSession.js";
 import { getActiveFallbackPolicy } from "@/lib/server/fallbackPolicy.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
+import { expireUnusedOutpasses } from "@/lib/server/outpassExpiry.js";
 
 export async function GET(request) {
   try {
@@ -36,8 +37,8 @@ export async function GET(request) {
     if (effectiveRole === "student") {
       const authStudentId = sessionUser.studentId || sessionUser.id;
       if (authStudentId) {
-        whereClauses.push("(o.student_id = ? OR s.id = ? OR s.student_id = ?)");
-        params.push(authStudentId, authStudentId, authStudentId);
+        whereClauses.push("o.student_id = ?");
+        params.push(authStudentId);
       }
     }
 
@@ -67,12 +68,14 @@ export async function GET(request) {
       }
     }
 
-    // 3. HOD Scoping (HOD sees all department Home Passes, even when Staff is still Pending)
+    // 3. HOD Scoping (HOD sees only Staff-recommended department Home Passes)
     if (effectiveRole === "hod") {
       if (!includeAllTypes) {
         whereClauses.push("o.type = 'Home Pass'");
         if (status && status.toLowerCase() === "pending") {
-          whereClauses.push("o.status = 'pending' AND COALESCE(o.hod_approval_status, 'PENDING') = 'PENDING'");
+          whereClauses.push(
+            "o.status IN ('pending', 'recommended') AND COALESCE(o.staff_approval_status, 'PENDING') = 'APPROVED' AND COALESCE(o.hod_approval_status, 'PENDING') = 'PENDING'"
+          );
         }
       }
 
@@ -99,11 +102,16 @@ export async function GET(request) {
     // 4. Warden / Admin Scoping (Enforces Boys/Girls hostel isolation server-side)
     if (effectiveRole === "warden" || effectiveRole === "admin") {
       if (effectiveRole === "warden" && effectiveUserId) {
-        const wRows = await query(
-          `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
-          [effectiveUserId]
-        );
-        const wardenScope = normalizeHostelScope(wRows?.[0]?.assigned_hostel);
+        const rawHostel =
+          verification.user?.assigned_hostel !== undefined
+            ? verification.user.assigned_hostel
+            : (
+                await query(
+                  `SELECT assigned_hostel FROM users WHERE id = ? AND role = 'warden' LIMIT 1`,
+                  [effectiveUserId]
+                )
+              )?.[0]?.assigned_hostel;
+        const wardenScope = normalizeHostelScope(rawHostel);
         if (wardenScope === "BOYS") {
           whereClauses.push(
             "(UPPER(COALESCE(s.hostel_type, '')) IN ('BOYS', 'BOYS_HOSTEL') OR (s.hostel_type IS NULL AND LOWER(COALESCE(s.gender, '')) IN ('male', 'm', 'boy', 'boys')))"
@@ -188,11 +196,13 @@ export async function GET(request) {
         s.photo_url AS student_photo,
         EXISTS(
           SELECT 1 FROM student_photos sp_idx
-          WHERE sp_idx.student_id = o.student_id OR sp_idx.student_id = s.student_id
+          WHERE sp_idx.student_id = o.student_id
         ) AS has_photo_blob,
+        TIMESTAMPDIFF(SECOND, NOW(), o.departure_time) AS seconds_to_exit,
+        TIMESTAMPDIFF(SECOND, NOW(), o.expected_return_time) AS seconds_to_return,
         ${includeGateJoin ? "sl_latest.gate_id" : "NULL"} AS last_gate_id
       FROM outpasses o
-      LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
+      LEFT JOIN students s ON s.id = o.student_id
       ${
         includeGateJoin
           ? `LEFT JOIN (
@@ -216,13 +226,46 @@ export async function GET(request) {
       query(sql, queryParams),
       getActiveFallbackPolicy(),
     ]);
+    after(async () => {
+      await expireUnusedOutpasses().catch(() => {});
+    });
 
+    const serverNowMs = Date.now();
     const data = rows.map((r) => {
-      const isHome = (r.type || "").toLowerCase().includes("home");
-      const isOut = (r.status || "").toLowerCase() === "out";
-      const isExpPast = r.expected_return_time && new Date(r.expected_return_time).getTime() < Date.now();
-      const isOverdue = isOut && isExpPast;
-      const effectiveStatus = isOverdue ? "overdue" : r.status;
+      const isHome =
+        (r.type || "").toLowerCase().includes("home") ||
+        (r.outpass_type || "").toLowerCase().includes("home") ||
+        String(r.workflow_type || "").toUpperCase() === "HOME";
+      const rawLower = (r.status || "").toLowerCase();
+      const isOut = rawLower === "out";
+      const depMs = r.departure_time ? new Date(r.departure_time).getTime() : null;
+      const retMs = r.expected_return_time ? new Date(r.expected_return_time).getTime() : null;
+      const secToExit = depMs !== null && Number.isFinite(depMs) ? Math.floor((depMs - serverNowMs) / 1000) : null;
+      const secToReturn = retMs !== null && Number.isFinite(retMs) ? Math.floor((retMs - serverNowMs) / 1000) : null;
+      const isExpPast = retMs !== null && Number.isFinite(retMs) ? retMs <= serverNowMs : false;
+      const isOverdue = (isOut || rawLower === "overdue") && isExpPast;
+      const istFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+      const isDifferentIstDayPast =
+        depMs !== null &&
+        depMs < serverNowMs &&
+        istFmt.format(new Date(depMs)) !== istFmt.format(new Date(serverNowMs));
+
+      const isUnusedExpired =
+        ["approved", "gate_pass_issued"].includes(rawLower) &&
+        !r.actual_exit_time &&
+        (isHome
+          ? Boolean(r.expected_return_time) && (secToReturn !== null ? secToReturn <= 0 : retMs <= serverNowMs)
+          : (Boolean(r.expected_return_time) && (secToReturn !== null ? secToReturn <= 0 : retMs <= serverNowMs)) ||
+            isDifferentIstDayPast);
+      const isReturnedLate = rawLower === "returned" && Boolean(r.is_late);
+
+      const effectiveStatus = isUnusedExpired
+        ? "expired"
+        : isOverdue
+        ? "overdue"
+        : isReturnedLate
+        ? "returned_late"
+        : r.status;
       const parentContact = resolveParentContact(r);
 
       const hasStoredPhoto = Boolean(r.has_photo_blob) || (Boolean(r.student_photo) && !String(r.student_photo).startsWith("/api/student/profile/photo"));
@@ -230,6 +273,9 @@ export async function GET(request) {
         ? (r.student_photo || `/api/student/profile/photo?studentId=${encodeURIComponent(r.student_id)}`)
         : null;
 
+      const isGatePassReleased = ["approved", "gate_pass_issued", "out", "overdue", "returned", "returned_late"].includes(
+        String(effectiveStatus || "").toLowerCase()
+      );
       return {
         id: r.id,
         passNumber: r.pass_number,
@@ -283,6 +329,9 @@ export async function GET(request) {
         isOverdue,
         isLate: Boolean(r.is_late) || isOverdue,
         lateMinutes: r.late_minutes || 0,
+        secondsToExit: secToExit,
+        secondsToReturn: secToReturn,
+        serverNowMs,
         emergency: Boolean(r.emergency),
         guardianConsent: Boolean(r.guardian_consent),
         parentPhone: parentContact.parentPhone,
@@ -303,8 +352,8 @@ export async function GET(request) {
         photoUrl: resolvedPhoto,
         studentPhoto: resolvedPhoto,
         photo_url: resolvedPhoto,
-        qrToken: r.qr_token || null,
-        qr_token: r.qr_token || null,
+        qrToken: isGatePassReleased ? (r.qr_token || null) : null,
+        qr_token: isGatePassReleased ? (r.qr_token || null) : null,
 
         // Reviewer Assignments
         assignedStaffUserId: r.assigned_staff_user_id || null,
@@ -358,6 +407,7 @@ export async function GET(request) {
       data,
       fallbackPolicy,
       total: data.length,
+      serverTime: new Date().toISOString(),
     });
   } catch (err) {
     console.error("[API outpass list] Error:", err);

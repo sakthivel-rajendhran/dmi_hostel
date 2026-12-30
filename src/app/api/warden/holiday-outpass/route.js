@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db/mysql.js";
 import { getAuthenticatedWarden, normalizeHostelScope } from "@/lib/auth/wardenSession.js";
-import { parseSessionCookie } from "@/lib/auth/session.js";
+import { verifyServerSession } from "@/lib/auth/session.js";
 import { can, PERMISSIONS } from "@/config/permissions.js";
 import {
   getHolidayOutpassDashboard,
@@ -13,32 +12,21 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   try {
-    const session = parseSessionCookie(request);
-    if (!session?.id || !session?.role) {
+    const verification = await verifyServerSession(request);
+    if (!verification.ok) {
       return NextResponse.json(
-        { ok: false, message: "Authentication required." },
-        { status: 401 }
+        { ok: false, message: verification.message || "Authentication required." },
+        { status: verification.status || 401 }
       );
     }
 
-    const role = String(session.role).toLowerCase();
+    const session = verification.session;
+    const role = String(session.role || "").toLowerCase();
     let scope = "ALL";
 
     if (role === "warden") {
-      const auth = await getAuthenticatedWarden(request);
-      if (auth.error) return auth.error;
-      scope = auth.wardenScope;
+      scope = normalizeHostelScope(verification.user?.assigned_hostel);
     } else if (role === "correspondent" && can(role, PERMISSIONS.REPORTS_CAMPUS)) {
-      const rows = await query(
-        `SELECT id FROM users WHERE id = ? AND LOWER(role) = 'correspondent' AND COALESCE(status, 'active') NOT IN ('disabled', 'Disabled') LIMIT 1`,
-        [String(session.id).trim()]
-      );
-      if (!rows?.length) {
-        return NextResponse.json(
-          { ok: false, message: "Forbidden: Correspondent account not authorized." },
-          { status: 403 }
-        );
-      }
       scope = "ALL";
     } else {
       return NextResponse.json(

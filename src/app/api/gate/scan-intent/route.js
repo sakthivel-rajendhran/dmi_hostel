@@ -3,6 +3,7 @@ import { query } from "@/lib/db/mysql.js";
 import { verifyGateToken, recordGateScanFailure } from "@/lib/server/gateTokenEngine.js";
 import { getHostelPolicies } from "@/lib/server/hostelPolicy.js";
 import { verifyServerSession } from "@/lib/auth/session.js";
+import { expireUnusedOutpasses } from "@/lib/server/outpassExpiry.js";
 
 export const dynamic = "force-dynamic";
 
@@ -66,9 +67,12 @@ export async function POST(request) {
       );
     }
 
-    // 3. Query student active outpasses from MySQL
+    // 3. Expire any unused passes past scheduled exit time, then query student outpasses
+    await expireUnusedOutpasses();
     const passRows = await query(
-      `SELECT o.*, s.name as student_full_name, s.reg_no, s.department as student_dept, s.room_number as student_room
+      `SELECT o.*, s.name as student_full_name, s.reg_no, s.department as student_dept, s.room_number as student_room,
+              TIMESTAMPDIFF(SECOND, NOW(), o.departure_time) AS seconds_to_exit,
+              TIMESTAMPDIFF(SECOND, NOW(), o.expected_return_time) AS seconds_to_return
        FROM outpasses o
        LEFT JOIN students s ON s.id = o.student_id OR s.student_id = o.student_id
        WHERE o.student_id = ? OR o.student_id = (SELECT id FROM users WHERE id = ? LIMIT 1)
@@ -135,6 +139,18 @@ export async function POST(request) {
         );
       }
 
+      const expiredPass = passRows.find((r) => (r.status || "").toLowerCase() === "expired");
+      if (expiredPass) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "EXPIRED_NOT_USED",
+            message: "Your outpass has expired because exit was not recorded before the scheduled exit time.",
+          },
+          { status: 403 }
+        );
+      }
+
       return NextResponse.json(
         {
           ok: false,
@@ -156,8 +172,56 @@ export async function POST(request) {
     let inEnabled = false;
 
     // Movement evaluation:
+    const isHomePass =
+      String(targetPass.type || targetPass.outpass_type || "").toLowerCase().includes("home") ||
+      String(targetPass.workflow_type || "").toUpperCase() === "HOME";
+    const depMsVal = targetPass.departure_time ? new Date(targetPass.departure_time).getTime() : null;
+    const retMsVal = targetPass.expected_return_time ? new Date(targetPass.expected_return_time).getTime() : null;
+    const secToExit = depMsVal !== null && Number.isFinite(depMsVal) ? Math.floor((depMsVal - nowTime) / 1000) : null;
+    const secToReturn = retMsVal !== null && Number.isFinite(retMsVal) ? Math.floor((retMsVal - nowTime) / 1000) : null;
+
     if (currentStatus === "approved" || currentStatus === "gate_pass_issued") {
-      // First Scan: Pass approved, no recorded exit yet
+      const istFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+      const depMs = secToExit !== null ? nowTime + secToExit * 1000 : (targetPass.departure_time ? new Date(targetPass.departure_time).getTime() : null);
+      const isDifferentIstDayPast =
+        !isHomePass &&
+        depMs !== null &&
+        (secToExit !== null ? secToExit < 0 : depMs < nowTime) &&
+        istFmt.format(new Date(depMs)) !== istFmt.format(new Date(nowTime));
+
+      if ((secToReturn !== null && secToReturn <= 0) || isDifferentIstDayPast) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "EXPIRED_NOT_USED",
+            message: isHomePass
+              ? "Your Home Outpass has expired because exit was not recorded before the expected return time."
+              : "Your Local Outpass has expired because exit was not recorded within the approved day and return window.",
+          },
+          { status: 403 }
+        );
+      }
+      if (secToExit !== null && secToExit > 0) {
+        const isDifferentFutureDay = depMs !== null && istFmt.format(new Date(depMs)) !== istFmt.format(new Date(nowTime));
+        const availStr = depMs !== null
+          ? new Intl.DateTimeFormat("en-IN", {
+              timeZone: "Asia/Kolkata",
+              ...(isDifferentFutureDay ? { day: "numeric", month: "short" } : {}),
+              hour: "numeric",
+              minute: "2-digit",
+              hour12: true,
+            }).format(new Date(depMs))
+          : "scheduled Exit Time";
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "EXIT_WINDOW_NOT_OPEN",
+            message: `Exit scanning available from ${availStr}.`,
+          },
+          { status: 403 }
+        );
+      }
+      // First Scan: Pass approved, within exit window
       permittedAction = "OUT";
       outEnabled = true;
       inEnabled = false;

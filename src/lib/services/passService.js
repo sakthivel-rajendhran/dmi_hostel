@@ -852,7 +852,7 @@ export async function listForDepartment({ filters = {}, page = 1, pageSize = 20 
  * @param {'recommend'|'do_not_recommend'} params.verdict
  * @param {string} [params.note]
  */
-export async function recommend({ passId, verdict, note = "" }) {
+export async function recommend({ passId, verdict, note = "", staffMemberId = "" }) {
   await simulateLatency(250, 450);
 
   const session = getCurrentSession();
@@ -882,6 +882,7 @@ export async function recommend({ passId, verdict, note = "" }) {
           role: effectiveRole,
           actorUserId: user.id,
           actorName: user.name,
+          ...(staffMemberId ? { staffMemberId } : {}),
           remarks: note.trim() || (verdict === "recommend" ? (effectiveRole === "hod" ? "Endorsed and forwarded to Chief Warden." : "Academic standing verified and cleared.") : "Declined by Department."),
         }),
       });

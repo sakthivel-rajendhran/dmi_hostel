@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "./queryKeys.js";
 import { studentService } from "@/lib/services/studentService.js";
+import { calculateProfileCompletion } from "@/lib/utils/profileCompletion.js";
 
 export function useStudents(filters = {}) {
   return useQuery({
@@ -31,11 +32,27 @@ export const useMyProfile = useStudent;
 
 export function useProfileCompleteness(studentId) {
   return useQuery({
-    queryKey: queryKeys.students.completeness(studentId),
+    queryKey: queryKeys.students.detail(studentId),
     queryFn: async () => {
-      const res = await studentService.getProfileCompleteness(studentId);
+      const res = await studentService.getStudentById(studentId);
       if (!res.ok) throw new Error(res.message);
       return res.data;
+    },
+    select: (s) => {
+      if (!s) return null;
+      const stats = s.completion || calculateProfileCompletion(s);
+      return {
+        complete: stats.meets80Threshold ?? stats.percentage >= 80,
+        meets80Threshold: stats.meets80Threshold ?? stats.percentage >= 80,
+        is100Percent: Boolean(stats.is100Percent),
+        threshold: stats.threshold || 80,
+        percentage: stats.percentage,
+        filledCount: stats.filledCount,
+        totalRequired: stats.totalRequired,
+        missingFields: stats.missingFields,
+        missingFieldKeys: stats.missingFieldKeys,
+        isUnallocated: s.hostelVerification === "unallocated",
+      };
     },
     enabled: !!studentId,
   });
